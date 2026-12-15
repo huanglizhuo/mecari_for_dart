@@ -33,12 +33,11 @@
 在仓库根目录：
 
 ```bash
-opencode run -m zai-coding-plan/glm-5.3 --auto --title "T03" \
-  -f AGENTS.md -f docs/tasks/T03.md \
-  "执行 docs/tasks/T03.md。严格遵守 AGENTS.md。完成后写 docs/tasks/reports/T03.md。"
+docs/tasks/dispatch.sh T03                      # 新任务（后台运行）
+docs/tasks/dispatch.sh T03 "验收未通过，见 docs/tasks/reviews/T03-1.md，修复后更新报告。"   # 返工，复用同名 session
 ```
 
-返工：`opencode run -s <session-id> ... "验收未通过，见 docs/tasks/reviews/T03-1.md，修复后更新报告。"`
+`dispatch.sh` 处理模型 rate limit：输出出现 429 / usage limit 等即暂停，解析 `reset at <时间>` 等到重置（解析不到则 15→30→60 分钟退避），然后用同一 session 继续；opencode 卡在重试时由 watchdog（5 分钟无输出且尾部为限流信息）终止后进入等待。退出码：0 报告已写，2 非限流原因中止，3 重试次数用尽。日志 `build/logs/<Txx>.log`。
 
 ## 验收流程（Claude）
 
