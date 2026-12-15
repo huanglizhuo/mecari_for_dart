@@ -1,0 +1,45 @@
+xz: redirect the Linux configure selections in config.h on Apple.
+
+config.h in the export is xz's Linux configure output: it selects
+sched_getaffinity/cpu_set_t (tuklib_cpucores), sysconf(_SC_PHYS_PAGES)
+(tuklib_physmem) and ENABLE_NLS -> <libintl.h> (tuklib_gettext.h), none of
+which exist on Darwin. Redirecting the three selections at the single
+source (both generated copies) fixes all of them; the Linux/Android
+selections are untouched.
+
+--- a/src/gen/external/xz+/_virtual_includes/lzma_src_liblzma_api/config.h
++++ b/src/gen/external/xz+/_virtual_includes/lzma_src_liblzma_api/config.h
+@@ -602,3 +602,15 @@
+ /* Define to the type of an unsigned integer type wide enough to hold a
+    pointer, if such a type exists, and if the system does not define it. */
+ /* #undef uintptr_t */
++
++/* mecari_for_dart (T06): this config.h comes from xz's Linux configure
++ * run; redirect the platform selections on Apple (sysctl-based
++ * tuklib_cpucores / tuklib_physmem, no NLS / <libintl.h>). The Linux and
++ * Android selections above are untouched. */
++#if defined(__APPLE__)
++#undef ENABLE_NLS
++#undef TUKLIB_CPUCORES_SCHED_GETAFFINITY
++#define TUKLIB_CPUCORES_SYSCTL 1
++#undef TUKLIB_PHYSMEM_SYSCONF
++#define TUKLIB_PHYSMEM_SYSCTL 1
++#endif
+--- a/src/gen/external/xz+/src/liblzma/api/config.h
++++ b/src/gen/external/xz+/src/liblzma/api/config.h
+@@ -602,3 +602,15 @@
+ /* Define to the type of an unsigned integer type wide enough to hold a
+    pointer, if such a type exists, and if the system does not define it. */
+ /* #undef uintptr_t */
++
++/* mecari_for_dart (T06): this config.h comes from xz's Linux configure
++ * run; redirect the platform selections on Apple (sysctl-based
++ * tuklib_cpucores / tuklib_physmem, no NLS / <libintl.h>). The Linux and
++ * Android selections above are untouched. */
++#if defined(__APPLE__)
++#undef ENABLE_NLS
++#undef TUKLIB_CPUCORES_SCHED_GETAFFINITY
++#define TUKLIB_CPUCORES_SYSCTL 1
++#undef TUKLIB_PHYSMEM_SYSCONF
++#define TUKLIB_PHYSMEM_SYSCTL 1
++#endif

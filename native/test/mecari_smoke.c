@@ -6,7 +6,9 @@
  *
  * On success the last line printed is "MECARI SMOKE OK".
  */
-#define _POSIX_C_SOURCE 199309L
+/* POSIX.1-2001: clock_gettime (POSIX.1b) + snprintf; glibc shows snprintf
+ * at any POSIX level but Darwin hides it below 200112. */
+#define _POSIX_C_SOURCE 200112L
 
 #include "mecari_c_api.h"
 

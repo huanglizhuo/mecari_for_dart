@@ -1,0 +1,22 @@
+tcmalloc: skip the Linux-only policy #error on non-Linux targets.
+
+mecari's Bazel closure only compiles tcmalloc's portable API shims
+(malloc_extension.cc / malloc_hook.cc / hook_list.cc; malloc_extension.cc
+already has an __APPLE__ branch), but every include of
+tcmalloc/malloc_extension.h reaches tcmalloc/internal/config.h, whose
+platform policy #error fails the build on Apple/Android/Windows. Same
+treatment as native/patches/gloop_portable.patch (T02): the check stays
+active on Linux, the real portability gaps are actual APIs used.
+
+--- a/src/external/tcmalloc+/tcmalloc/internal/config.h
++++ b/src/external/tcmalloc+/tcmalloc/internal/config.h
+@@ -116,7 +116,8 @@
+ #endif
+ #endif
+ 
+-#if !defined(__linux__) && !defined(__EMSCRIPTEN__)
++#if !defined(__linux__) && !defined(__EMSCRIPTEN__) && !defined(__APPLE__) && \
++    !defined(__ANDROID__) && !defined(_WIN32)
+ #error "TCMalloc is only supported on Linux."
+ #endif
+ 
