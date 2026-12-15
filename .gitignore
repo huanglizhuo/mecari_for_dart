@@ -17,3 +17,6 @@ example/web/mecari_for_dart.*
 .DS_Store
 *.iml
 .idea/
+
+# Python
+__pycache__/
