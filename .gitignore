@@ -10,7 +10,9 @@ build/
 /pubspec.lock
 
 # Flutter example app: bundled model assets and web artifacts
-example/assets/models/
+# (the assets/models/.gitkeep placeholder stays tracked)
+example/assets/models/*
+!example/assets/models/.gitkeep
 example/web/mecari_for_dart.*
 
 # macOS / IDE

@@ -1,0 +1,53 @@
+name: mecari_example
+description: "Flutter example app for package:mecari_for_dart."
+# The following line prevents the package from being accidentally published to
+# pub.dev using `flutter pub publish`. This is preferred for private packages.
+publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+
+# The following defines the version and build number for your application.
+# A version number is three numbers separated by dots, followed by an optional
+# build number separated by a +. Both the version and the build number may be
+# overridden in flutter build using `--build-name` and `--build-number`.
+# In Android, build-name is used as versionName while build-number used as
+# versionCode. In iOS, build-name is used as CFBundleShortVersionString while
+# build-number is used as CFBundleVersion.
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.7
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # The package this app demonstrates, from the repository root.
+  mecari_for_dart:
+    path: ../
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+
+  # Lints activated in analysis_options.yaml.
+  flutter_lints: ^6.0.0
+
+# For information on the generic Dart part of this file, see the following page:
+# https://dart.dev/tools/pub/pubspec
+
+# The following section is specific to Flutter packages.
+flutter:
+
+  # The Material Icons font is included with the application.
+  uses-material-design: true
+
+  # The Mecari model files (populated by tool/fetch_models.sh; gitignored).
+  assets:
+    - assets/models/
+
+# Use the locally built native libraries from the repository root instead of
+# downloading prebuilt release assets.
+hooks:
+  user_defines:
+    mecari_for_dart:
+      local_build_dir: ../build/out
