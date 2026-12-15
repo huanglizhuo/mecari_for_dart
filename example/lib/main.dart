@@ -1,13 +1,18 @@
 // Mecari — Flutter example app for package:mecari_for_dart.
 //
-// Plain-text analysis view: pick a model, type Japanese text, see one
-// `surface → pronunciation` line per token. Furigana/pitch rendering is
-// added in T13.
+// Replicates the upstream web demo: pick a model, type Japanese text, and
+// see furigana (ruby) with optional pitch-accent markers. The output
+// toolbar mirrors the web demo's controls (trivial-kana mode,
+// equivalences, pauses, pitch accents, copy).
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, rootBundle;
 import 'package:mecari_for_dart/mecari_for_dart.dart';
+
+import 'ruby/ruby_model.dart';
+import 'ruby/ruby_view.dart';
 
 /// The demo sentence of the upstream web demo.
 const String kDefaultInput = '３月１日は日曜日で祝日晴れの日でした';
@@ -20,6 +25,11 @@ const Map<MecariModel, String> kModelLabels = {
   MecariModel.pronsPitch: 'Pronunciations + Pitch',
   MecariModel.tenji: 'Tenji',
 };
+
+/// Values of the "Trivial kana" dropdown (the web demo's `ruby_prons`
+/// select). `custom` is not selectable; it is derived from the
+/// equivalences checkboxes.
+enum _TrivialKana { strict, fuzzy, all }
 
 void main() {
   runApp(const MecariExampleApp());
@@ -57,6 +67,23 @@ class _HomePageState extends State<HomePage> {
   Timer? _debounce;
   int _seq = 0;
 
+  // Ruby rendering options (the web demo toolbar, see index.html).
+  _TrivialKana _trivialKana = _TrivialKana.strict;
+  bool _equivalencesExpanded = false;
+  bool _vowelEqChoonpu = false;
+  bool _haEqWa = false;
+  bool _heEqE = false;
+  bool _woEqO = false;
+  RubyPauseRenderMode _pauses = RubyPauseRenderMode.none;
+  bool _showPitch = true;
+
+  // The rendered ruby output of the current analysis, plus its plain-text
+  // form for the copy button.
+  RubyFlow? _flow;
+  String _plainText = '';
+  bool _copied = false;
+  Timer? _copyFeedbackTimer;
+
   @override
   void initState() {
     super.initState();
@@ -67,6 +94,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _copyFeedbackTimer?.cancel();
     _debounce?.cancel();
     _controller.dispose();
     _analysis?.dispose();
@@ -139,8 +167,18 @@ class _HomePageState extends State<HomePage> {
       next?.dispose();
       return;
     }
+    // Render the ruby flow while the new analysis is still alive.
+    RubyFlow? flow;
+    var plainText = '';
+    if (next != null) {
+      final rendered = _renderRuby(mecari, next);
+      flow = rendered.$1;
+      plainText = rendered.$2;
+    }
     setState(() {
       _analysis = next;
+      _flow = flow;
+      _plainText = plainText;
       _error = error == null ? null : _messageOf(error);
     });
   }
@@ -160,19 +198,76 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  /// Builds the render config from the toolbar state (upstream
+  /// `readRubyRenderConfig`: any equivalence checkbox switches the strict
+  /// dropdown into custom mode; pitch markers require a pitch model).
+  RubyRenderConfig _rubyConfig() => RubyRenderConfig(
+    pronCompareMode: switch (_trivialKana) {
+      _TrivialKana.fuzzy => RubyPronCompareMode.fuzzy,
+      _TrivialKana.all => RubyPronCompareMode.all,
+      _TrivialKana.strict =>
+        (_vowelEqChoonpu || _haEqWa || _heEqE || _woEqO)
+            ? RubyPronCompareMode.custom
+            : RubyPronCompareMode.strict,
+    },
+    vowelEqChoonpu: _vowelEqChoonpu,
+    haEqWa: _haEqWa,
+    heEqE: _heEqE,
+    woEqO: _woEqO,
+    pauseRenderMode: _pauses,
+    displayPitchAccents: _model.hasPitchAccent && _showPitch,
+  );
+
+  /// Renders the ruby flow of [analysis] with the current options.
+  (RubyFlow?, String) _renderRuby(Mecari mecari, MecariAnalysis analysis) {
+    if (analysis.tokens.isEmpty) return (null, '');
+    final flow = renderRubyTokens(
+      [for (final token in analysis.tokens) RubyToken.fromMecari(token)],
+      _rubyConfig(),
+      MecariRubyAlignmentProvider(mecari, analysis),
+      trailingWhitespace: analysis.trailingWhitespace,
+    );
+    return (flow, rubyFlowToPlainText(flow));
+  }
+
+  /// Re-renders the current analysis after a toolbar change (the analysis
+  /// itself is unaffected, like re-rendering in the web demo).
+  void _updateRuby() {
+    final mecari = _mecari;
+    final analysis = _analysis;
+    if (mecari == null || analysis == null) {
+      _flow = null;
+      _plainText = '';
+      return;
+    }
+    final rendered = _renderRuby(mecari, analysis);
+    _flow = rendered.$1;
+    _plainText = rendered.$2;
+  }
+
+  void _onRubyOptionChanged() => setState(_updateRuby);
+
+  /// Copies the plain-text form of the output (upstream
+  /// `rubyDomToPlainText` format) and shows feedback briefly.
+  Future<void> _copyOutput() async {
+    try {
+      await Clipboard.setData(ClipboardData(text: _plainText));
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Failed to copy output: $e');
+      return;
+    }
+    if (!mounted) return;
+    _copyFeedbackTimer?.cancel();
+    setState(() => _copied = true);
+    _copyFeedbackTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
   static String _messageOf(Object error) => switch (error) {
     MecariException e => e.message,
     _ => error.toString(),
   };
-
-  /// The `[accentType]` annotations of a token, for pitch-accent models.
-  static String _accentText(MecariToken token) {
-    final accents = [
-      for (final part in token.pronParts)
-        if (part.hasAccent) '[${part.accentType}]',
-    ];
-    return accents.isEmpty ? '' : ' ${accents.join()}';
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -240,22 +335,165 @@ class _HomePageState extends State<HomePage> {
                 style: TextStyle(color: theme.colorScheme.error),
               ),
             ),
-          if (_analysis != null) ...[
-            Padding(
-              padding: const EdgeInsets.only(top: 8, bottom: 4),
-              child: Text('Output', style: theme.textTheme.labelLarge),
-            ),
-            for (final token in _analysis!.tokens)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 1),
-                child: Text(
-                  '${token.leadingWhitespace}${token.surface} → '
-                  '${token.pronunciation}${_accentText(token)}',
+          if (_flow != null)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _rubyToolbar(theme),
+                    const SizedBox(height: 8),
+                    RubyFlowView(flow: _flow!),
+                  ],
                 ),
               ),
-          ],
+            ),
         ],
       ),
+    );
+  }
+
+  /// The output toolbar: the web demo's controls (index.html
+  /// `ruby-toolbar`).
+  Widget _rubyToolbar(ThemeData theme) {
+    final fieldLabel = theme.textTheme.labelMedium;
+    final isStrict = _trivialKana == _TrivialKana.strict;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Trivial kana', style: fieldLabel),
+                const SizedBox(width: 6),
+                DropdownButton<_TrivialKana>(
+                  value: _trivialKana,
+                  items: const [
+                    DropdownMenuItem(
+                      value: _TrivialKana.strict,
+                      child: Text('Omit strict'),
+                    ),
+                    DropdownMenuItem(
+                      value: _TrivialKana.fuzzy,
+                      child: Text('Omit fuzzy'),
+                    ),
+                    DropdownMenuItem(
+                      value: _TrivialKana.all,
+                      child: Text('Show all'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value == null || value == _trivialKana) return;
+                    _trivialKana = value;
+                    _onRubyOptionChanged();
+                  },
+                ),
+              ],
+            ),
+            // The equivalences only apply in strict mode (web demo).
+            Visibility(
+              visible: isStrict,
+              child: TextButton(
+                onPressed: () =>
+                    setState(() => _equivalencesExpanded = !_equivalencesExpanded),
+                child: const Text('Equivalences'),
+              ),
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Pauses', style: fieldLabel),
+                const SizedBox(width: 6),
+                DropdownButton<RubyPauseRenderMode>(
+                  value: _pauses,
+                  items: const [
+                    DropdownMenuItem(
+                      value: RubyPauseRenderMode.none,
+                      child: Text('Hide'),
+                    ),
+                    DropdownMenuItem(
+                      value: RubyPauseRenderMode.symbol,
+                      child: Text('Symbol (⏸)'),
+                    ),
+                    DropdownMenuItem(
+                      value: RubyPauseRenderMode.verbatim,
+                      child: Text('Verbatim'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value == null || value == _pauses) return;
+                    _pauses = value;
+                    _onRubyOptionChanged();
+                  },
+                ),
+              ],
+            ),
+            if (_model.hasPitchAccent)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Checkbox(
+                    value: _showPitch,
+                    onChanged: (value) {
+                      _showPitch = value ?? false;
+                      _onRubyOptionChanged();
+                    },
+                  ),
+                  const Text('Pitch accents'),
+                ],
+              ),
+            TextButton(
+              onPressed: _copyOutput,
+              child: Text(_copied ? 'Copied!' : 'Copy'),
+            ),
+          ],
+        ),
+        if (isStrict && _equivalencesExpanded)
+          Container(
+            margin: const EdgeInsets.only(top: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Wrap(
+              spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text('Treat as trivial:', style: fieldLabel),
+                _equivCheck('[あいうえお] ≈ ー', _vowelEqChoonpu, (v) {
+                  _vowelEqChoonpu = v ?? false;
+                  _onRubyOptionChanged();
+                }),
+                _equivCheck('は ≈ わ', _haEqWa, (v) {
+                  _haEqWa = v ?? false;
+                  _onRubyOptionChanged();
+                }),
+                _equivCheck('へ ≈ え', _heEqE, (v) {
+                  _heEqE = v ?? false;
+                  _onRubyOptionChanged();
+                }),
+                _equivCheck('を ≈ お', _woEqO, (v) {
+                  _woEqO = v ?? false;
+                  _onRubyOptionChanged();
+                }),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _equivCheck(String label, bool value, ValueChanged<bool?> onChanged) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [Checkbox(value: value, onChanged: onChanged), Text(label)],
     );
   }
 }

@@ -1,9 +1,10 @@
 # Mecari example app
 
 A Flutter app demonstrating `package:mecari_for_dart` on Android, iOS, macOS
-and web: pick a Mecari model, type Japanese text, and see one
-`surface → pronunciation` line per token. (Furigana and pitch-accent
-rendering is added in T13.)
+and web: pick a Mecari model, type Japanese text, and see furigana (ruby)
+with optional pitch-accent markers, replicating the upstream web demo
+(https://google.github.io/mecari/) — including its toolbar (trivial-kana
+mode, equivalences, pauses, pitch accents) and plain-text copy.
 
 ## Setup
 
@@ -44,6 +45,7 @@ above).
 ## Test
 
 ```bash
+flutter test test/ruby_model_test.dart # ruby renderer logic (fakes, fast)
 flutter test integration_test -d macos
 flutter test integration_test -d <device-id>
 ```
