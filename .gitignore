@@ -1,0 +1,19 @@
+# Build outputs
+build/
+
+# Local caches (models, toolchains)
+.cache/
+
+# Dart
+.dart_tool/
+# Root package lockfile only; example/pubspec.lock stays tracked
+/pubspec.lock
+
+# Flutter example app: bundled model assets and web artifacts
+example/assets/models/
+example/web/mecari_for_dart.*
+
+# macOS / IDE
+.DS_Store
+*.iml
+.idea/

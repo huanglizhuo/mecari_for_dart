@@ -19,8 +19,8 @@
 | T11 | P3 | Dart Web 实现（js_interop）+ chrome 测试 | T10, T04 | `lib/src/web/` |
 | T12 | P4 | Flutter 示例：骨架、模型加载、基础结果 | T10, T11, T07, T08 | `example/` |
 | T13 | P4 | Flutter 示例：振假名/声调渲染 + 选项（复刻 web demo） | T12 | `example/lib/ruby/` |
-| T14 | P5 | GitHub Actions：CI + Release | T13 | `.github/workflows/` |
-| T15 | P5 | 文档 & pub 发布就绪（dry-run） | T14 | `README.md`、`CHANGELOG.md`、`.pubignore` |
+| T14 | 后续（暂缓） | GitHub Actions：CI + Release | T13 | `.github/workflows/` |
+| T15 | 后续（暂缓） | 文档 & pub 发布就绪（dry-run） | T14 | `README.md`、`CHANGELOG.md`、`.pubignore` |
 | T16 | 后续 | Linux（x64/arm64） | T15 | 暂不派发 |
 | T17 | 后续 | Windows（llvm-mingw x64） | T15 | 暂不派发 |
 
