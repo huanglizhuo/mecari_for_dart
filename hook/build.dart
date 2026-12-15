@@ -4,9 +4,7 @@ import 'package:code_assets/code_assets.dart';
 import 'package:crypto/crypto.dart';
 import 'package:hooks/hooks.dart';
 import 'package:mecari_for_dart/src/native_hashes.dart';
-
-/// Package version, kept in sync with pubspec.yaml by the release script (T14).
-const String packageVersion = '0.1.0-dev.1';
+import 'package:mecari_for_dart/src/release_info.dart';
 
 void main(List<String> args) async {
   await build(args, (input, output) async {
@@ -143,10 +141,7 @@ Future<Uri> _downloadLibrary({
     return cachedUri;
   }
 
-  final releaseUri = Uri.parse(
-    'https://github.com/huanglizhuo/mecari_for_dart/releases/download/'
-    'v$packageVersion/$assetFileName',
-  );
+  final releaseUri = releaseAssetUrl(assetFileName);
   final client = HttpClient()
     // Respect the http(s)_proxy environment variables.
     ..findProxy = HttpClient.findProxyFromEnvironment;

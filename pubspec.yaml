@@ -13,7 +13,8 @@ dependencies:
   hooks: ^2.2.0
   # hook/build.dart: CodeAsset, OS, Architecture, DynamicLoadingBundled.
   code_assets: ^1.2.0
-  # hook/build.dart: sha256 verification of downloaded prebuilt libraries.
+  # hook/build.dart + lib/src/web_setup.dart (bin/setup_web.dart): sha256
+  # verification of downloaded prebuilt assets.
   crypto: ^3.0.6
   # lib/src/ffi: Pointer/Utf8 helpers around the generated bindings.
   ffi: ^2.1.4
