@@ -19,10 +19,16 @@
 | T11 | P3 | Dart Web 实现（js_interop）+ chrome 测试 | T10, T04 | `lib/src/web/` |
 | T12 | P4 | Flutter 示例：骨架、模型加载、基础结果 | T10, T11, T07, T08 | `example/` |
 | T13 | P4 | Flutter 示例：振假名/声调渲染 + 选项（复刻 web demo） | T12 | `example/lib/ruby/` |
-| T14 | 后续（暂缓） | GitHub Actions：CI + Release | T13 | `.github/workflows/` |
-| T15 | 后续（暂缓） | 文档 & pub 发布就绪（dry-run） | T14 | `README.md`、`CHANGELOG.md`、`.pubignore` |
-| T16 | 后续 | Linux（x64/arm64） | T15 | 暂不派发 |
-| T17 | 后续 | Windows（llvm-mingw x64） | T15 | 暂不派发 |
+| T14 | P5 | GitHub Actions：CI + Release（draft，预编译资产）+ RELEASING.md | T16, T17, T18 | `.github/workflows/` |
+| T15 | P6 | README/CHANGELOG/.pubignore/pubspec/THIRD_PARTY_NOTICES/Apple 隐私/pana | T14, T19 | 发布就绪（dry-run 0 warning） |
+| T16 | P5 | Linux 原生库（x64 + arm64）+ 容器内 dart test | T05 | `build/out/linux-*` |
+| T17 | P5 | Windows x64（llvm-mingw LLVM≥22 交叉编译），不可行则 BLOCKED | T05 | `build/out/windows-x64` |
+| T18 | P5 | `bin/setup_web.dart` + `tool/package_release.sh` + `tool/update_native_hashes.dart` | T09 | web 分发与哈希工具 |
+| T19 | P5 | Example 加 linux/windows + `tool/test_local_all.sh`（全模拟器/web 集成测试） | T13, T16, T17, T18 | 本地全平台验证 |
+| T20 | P7 | **Claude 执行**：push、CI 绿、tag、Release、写哈希、`dart pub publish` | T15 | pub.dev `0.1.0-dev.1` |
+| T21 | P8 | 发布后验证：从 pub.dev 安装到新 app，全平台跑通，修 README | T20 | 验证报告 |
+
+发布决定（用户 2026-12-16）：推送 GitHub；版本 `0.1.0-dev.1`；个人 Google 账号发布；不做真机测试，模拟器/本机能测的全测；Linux/Windows 能在 GitHub Actions 构建就纳入。
 
 关键路径：T02 → T03 → T05 → T06/T08。T06（macOS 用 Xcode clang）和 T08（NDK r28）是**最大风险点**：若因 libc++ 版本编不过，任务会以 BLOCKED 结束，由 Claude 决定是否改走“自带 LLVM 22 工具链”路线并追加任务。
 
@@ -45,6 +51,6 @@ docs/tasks/dispatch.sh T03 "验收未通过，见 docs/tasks/reviews/T03-1.md，
 2. `git status` / `git diff`：检查改动是否越界（submodule 未改、无多余文件、无多余依赖）。
 3. **亲自重跑**任务文件里的“验收命令”，全部通过。
 4. 代码审查：正确性、最小化、与 AGENTS.md 约定一致（产物路径、符号导出、JSON schema）。
-5. 通过 → 本地 commit `feat(Txx): ...`（不 push，push 前问用户）。
+5. 通过 → 本地 commit `feat(Txx): ...`，push 到 origin/main（用户已授权）。
    不通过 → 写 `docs/tasks/reviews/Txx-N.md`（问题 + 期望），返工。
 6. BLOCKED → Claude 评估，必要时修改后续任务文件或追加任务。
