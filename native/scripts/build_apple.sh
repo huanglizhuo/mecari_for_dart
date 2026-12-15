@@ -4,8 +4,7 @@
 #
 # Targets (AGENTS.md artifact layout):
 #   macos-arm64 macos-x64               (implemented + verified in T06)
-#   ios-arm64 ios-sim-arm64 ios-sim-x64 (parameter structure wired below;
-#                                        T07 completes and verifies them)
+#   ios-arm64 ios-sim-arm64 ios-sim-x64 (implemented + verified in T07)
 #
 # Requires Xcode >= 27 (libc++ 22, AGENTS.md). CMake + Ninja, Release.
 # Apple links the system libc++ (/usr/lib/libc++.1.dylib) dynamically and
@@ -39,7 +38,7 @@ fi
 
 # system/sysroot are empty for macOS (host platform, default SDK); iOS
 # targets select the SDK via CMAKE_SYSTEM_NAME/CMAKE_OSX_SYSROOT and use the
-# AGENTS.md default minimum iOS 15.0. T07 verifies them.
+# AGENTS.md default minimum iOS 15.0 (T07 verified: no raise needed).
 SYSTEM=""
 SYSROOT=""
 case "$1" in
@@ -71,9 +70,12 @@ mkdir -p "$BUILD_DIR" "$ROOT/build/out/$TARGET"
 printf '_mecari_*\n' > "$EXPORTS"
 
 # Extra -D args for iOS targets; word-split on purpose (no spaces in values).
+# CMAKE_SYSTEM_NAME=iOS defaults executables to MACOSX_BUNDLE (.app wrappers);
+# mecari_smoke is a plain CLI, so keep the plain binary at the path the
+# acceptance commands and `simctl spawn` expect.
 EXTRA_ARGS=""
 if [ -n "$SYSTEM" ]; then
-  EXTRA_ARGS="-DCMAKE_SYSTEM_NAME=$SYSTEM -DCMAKE_OSX_SYSROOT=$SYSROOT"
+  EXTRA_ARGS="-DCMAKE_SYSTEM_NAME=$SYSTEM -DCMAKE_OSX_SYSROOT=$SYSROOT -DCMAKE_MACOSX_BUNDLE=OFF"
 fi
 
 # Linker flags for the dylib: dead-strip anything unreachable from the
