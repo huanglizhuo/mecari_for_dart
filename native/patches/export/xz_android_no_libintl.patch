@@ -1,0 +1,30 @@
+--- a/src/external/xz+/src/common/tuklib_gettext.h
++++ b/src/external/xz+/src/common/tuklib_gettext.h
+@@ -17,7 +17,10 @@
+ #include "tuklib_common.h"
+ #include <locale.h>
+ 
+ #ifndef TUKLIB_GETTEXT
+-#	ifdef ENABLE_NLS
++#	if defined(ENABLE_NLS) && !defined(__ANDROID__)
++	/* mecari_for_dart (T08): bionic has no <libintl.h>; ENABLE_NLS=1 is
++	 * an artifact of the Linux configure run baked into config.h. xz is
++	 * only used as a decompressor here, untranslated messages are fine. */
+ #		define TUKLIB_GETTEXT 1
+ #	else
+ #		define TUKLIB_GETTEXT 0
+--- a/src/gen/external/xz+/_virtual_includes/lzma_src_common/tuklib_gettext.h
++++ b/src/gen/external/xz+/_virtual_includes/lzma_src_common/tuklib_gettext.h
+@@ -17,7 +17,10 @@
+ #include "tuklib_common.h"
+ #include <locale.h>
+ 
+ #ifndef TUKLIB_GETTEXT
+-#	ifdef ENABLE_NLS
++#	if defined(ENABLE_NLS) && !defined(__ANDROID__)
++	/* mecari_for_dart (T08): bionic has no <libintl.h>; ENABLE_NLS=1 is
++	 * an artifact of the Linux configure run baked into config.h. xz is
++	 * only used as a decompressor here, untranslated messages are fine. */
+ #		define TUKLIB_GETTEXT 1
+ #	else
+ #		define TUKLIB_GETTEXT 0
