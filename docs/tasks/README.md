@@ -26,6 +26,7 @@
 | T18 | P5 | `bin/setup_web.dart` + `tool/package_release.sh` + `tool/update_native_hashes.dart` | T09 | web 分发与哈希工具 |
 | T19 | P5 | Example 加 linux/windows + `tool/test_local_all.sh`（全模拟器/web 集成测试） | T13, T16, T17, T18 | 本地全平台验证 |
 | T20 | P7 | **Claude 执行**：push、CI 绿、tag、Release、写哈希、`dart pub publish` | T15 | pub.dev `0.1.0-dev.1` |
+| T22 | P5 | Web demo 部署到 GitHub Pages（ci.yml `pages` job） | T14 | https://huanglizhuo.github.io/mecari_for_dart/ |
 | T21 | P8 | 发布后验证：从 pub.dev 安装到新 app，全平台跑通，修 README | T20 | 验证报告 |
 
 发布决定（用户 2026-12-16）：推送 GitHub；版本 `0.1.0-dev.1`；个人 Google 账号发布；不做真机测试，模拟器/本机能测的全测；Linux/Windows 能在 GitHub Actions 构建就纳入。
