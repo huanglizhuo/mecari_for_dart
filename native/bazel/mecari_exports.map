@@ -1,0 +1,8 @@
+# Exports only the mecari_* C ABI symbols from libmecari_for_dart.so.
+# Applied via -Wl,--version-script in native/bazel/BUILD.
+{
+  global:
+    mecari_*;
+  local:
+    *;
+};

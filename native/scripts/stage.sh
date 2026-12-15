@@ -25,6 +25,12 @@ if [ -f "$ROOT/native/bazel/BUILD" ]; then
   mkdir -p "$OVERLAY"
   cp "$ROOT/native/bazel/BUILD" "$OVERLAY/BUILD"
 fi
+# Linker version scripts etc. referenced by the BUILD file.
+for f in "$ROOT/native/bazel"/*.map; do
+  [ -e "$f" ] || continue
+  mkdir -p "$OVERLAY"
+  cp "$f" "$OVERLAY/"
+done
 for dir in include src test; do
   if [ -d "$ROOT/native/$dir" ]; then
     mkdir -p "$OVERLAY"
