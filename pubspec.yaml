@@ -1,0 +1,33 @@
+name: mecari_for_dart
+description: >-
+  Japanese reading and pronunciation (with pitch accent) for Dart and Flutter,
+  backed by native builds of google/mecari.
+version: 0.1.0-dev.1
+repository: https://github.com/huanglizhuo/mecari_for_dart
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  # hook/build.dart: JSON protocol for build hooks.
+  hooks: ^2.2.0
+  # hook/build.dart: CodeAsset, OS, Architecture, DynamicLoadingBundled.
+  code_assets: ^1.2.0
+  # hook/build.dart: sha256 verification of downloaded prebuilt libraries.
+  crypto: ^3.0.6
+  # lib/src/ffi: Pointer/Utf8 helpers around the generated bindings.
+  ffi: ^2.1.4
+
+dev_dependencies:
+  # Regenerate lib/src/ffi/bindings.g.dart (same version line as the
+  # package_ffi template).
+  ffigen: ^20.1.1
+  lints: ^6.0.0
+  test: ^1.28.0
+
+# Development: use locally built libraries from build/out/<target>/ instead of
+# downloading prebuilt release assets. See native/scripts/build_*.sh.
+hooks:
+  user_defines:
+    mecari_for_dart:
+      local_build_dir: build/out
