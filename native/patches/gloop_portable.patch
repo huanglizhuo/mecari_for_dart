@@ -1,0 +1,33 @@
+--- a/gloop/enforce_gloop_support.h
++++ b/gloop/enforce_gloop_support.h
+@@ -32,9 +32,12 @@
+ #error "Gloop requires Clang."
+ #endif
+ 
++// mecari_for_dart: non-Linux targets build with Xcode/NDK clang < 22.
++#if !defined(__EMSCRIPTEN__) && !defined(__APPLE__) && !defined(__ANDROID__) && !defined(_WIN32)
+ #if !defined(__clang_major__) || __clang_major__ < 22
+ #error "Gloop requires Clang 22 or later."
+ #endif
++#endif
+ 
+ #if !defined(__cplusplus) || __cplusplus < 202002L
+ #error "Gloop requires C++20 or later."
+@@ -52,6 +55,8 @@
+  * Test platform support.
+  */
+ 
++#if !defined(__EMSCRIPTEN__) && !defined(__APPLE__) && !defined(__ANDROID__) && !defined(_WIN32)
++
+ #if !defined(__linux__)
+ #error "Gloop only supports Linux."
+ #endif  // !defined(__linux__)
+@@ -93,6 +98,8 @@
+ #error "Gloop requires glibc 2.39 or later."
+ #endif
+ 
++#endif  // !__EMSCRIPTEN__ && !__APPLE__ && !__ANDROID__ && !_WIN32
++
+ /*
+  * Test compiler flags.
+  */
