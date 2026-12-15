@@ -1,15 +1,7 @@
-import 'dart:io';
-
 import 'package:mecari_for_dart/mecari_for_dart.dart';
 import 'package:test/test.dart';
 
-/// Model directory: `MECARI_MODELS_DIR` env var, default `.cache/models`
-/// (see AGENTS.md). Model-dependent tests are skipped when it is missing.
-final String modelsDir =
-    Platform.environment['MECARI_MODELS_DIR'] ?? '.cache/models';
-
-final String? modelsSkip =
-    Directory(modelsDir).existsSync() ? null : 'no models at $modelsDir';
+import 'helpers/models_source.dart';
 
 /// Shared engine with all models and the pron aligner loaded; created even
 /// without models so that the model-independent tests can run.
@@ -17,24 +9,12 @@ late final Mecari mecari;
 
 void main() {
   setUpAll(() async {
-    mecari = await Mecari.create();
+    mecari = await Mecari.create(moduleUrl: moduleUrl);
     if (modelsSkip == null) {
-      mecari.loadModelFile(
-        MecariModel.readings,
-        '$modelsDir/mecari_readings.bin.xz',
-      );
-      mecari.loadModelFile(
-        MecariModel.prons,
-        '$modelsDir/mecari_prons.bin.xz',
-      );
-      mecari.loadModelFile(
-        MecariModel.readingsPitch,
-        '$modelsDir/mecari_readings_pitch.bin.xz',
-      );
-      // Bytes API for the (uncompressed) aligner model.
-      mecari.loadPronAligner(
-        File('$modelsDir/$pronAlignerFileName').readAsBytesSync(),
-      );
+      await loadModelFromSource(mecari, MecariModel.readings);
+      await loadModelFromSource(mecari, MecariModel.prons);
+      await loadModelFromSource(mecari, MecariModel.readingsPitch);
+      await loadPronAlignerFromSource(mecari);
     }
   });
 
@@ -42,11 +22,14 @@ void main() {
     test('MecariModel ids, file names, and pitch-accent models', () {
       expect(MecariModel.readings.id, 'mecari_readings');
       expect(MecariModel.readings.fileName, 'mecari_readings.bin.xz');
-      expect(MecariModel.readingsPitch.fileName, 'mecari_readings_pitch.bin.xz');
       expect(
-        MecariModel.values.where((m) => m.hasPitchAccent),
-        {MecariModel.readingsPitch, MecariModel.pronsPitch},
+        MecariModel.readingsPitch.fileName,
+        'mecari_readings_pitch.bin.xz',
       );
+      expect(MecariModel.values.where((m) => m.hasPitchAccent), {
+        MecariModel.readingsPitch,
+        MecariModel.pronsPitch,
+      });
       expect(pronAlignerFileName, 'mecari_pron_aligner.bin');
     });
 
@@ -77,7 +60,7 @@ void main() {
     });
 
     test('analyze without a loaded model throws MecariException', () async {
-      final fresh = await Mecari.create();
+      final fresh = await Mecari.create(moduleUrl: moduleUrl);
       addTearDown(fresh.dispose);
       expect(
         () => fresh.analyze('東京', model: MecariModel.readings),
@@ -94,7 +77,7 @@ void main() {
     });
 
     test('calls on a disposed Mecari throw StateError', () async {
-      final fresh = await Mecari.create();
+      final fresh = await Mecari.create(moduleUrl: moduleUrl);
       fresh.dispose();
       expect(
         () => fresh.analyze('東京', model: MecariModel.readings),
@@ -148,8 +131,9 @@ void main() {
         model: MecariModel.readingsPitch,
       );
       expect(a.hasNormalizationChanges, isTrue);
-      final changed =
-          a.tokens.where((t) => t.surface != t.normalizedSurface).toList();
+      final changed = a.tokens
+          .where((t) => t.surface != t.normalizedSurface)
+          .toList();
       expect(changed, isNotEmpty);
       expect(changed.first.surface, contains('３'));
       expect(changed.first.normalizedSurface, contains('3'));
@@ -174,17 +158,33 @@ void main() {
     }, skip: modelsSkip);
 
     test('loadModel, loadModelById, and loadPronAlignerFile', () async {
-      final fresh = await Mecari.create();
+      final fresh = await Mecari.create(moduleUrl: moduleUrl);
       addTearDown(fresh.dispose);
       fresh.loadModel(
         MecariModel.readings,
-        File('$modelsDir/mecari_readings.bin.xz').readAsBytesSync(),
+        await modelBytes('mecari_readings.bin.xz'),
       );
       fresh.loadModelById(
         'mecari_prons',
-        File('$modelsDir/mecari_prons.bin.xz').readAsBytesSync(),
+        await modelBytes('mecari_prons.bin.xz'),
       );
-      fresh.loadPronAlignerFile('$modelsDir/$pronAlignerFileName');
+      if (canLoadFromFile) {
+        fresh.loadPronAlignerFile('$modelsLocation/$pronAlignerFileName');
+      } else {
+        // No file system in the browser: the *File variants throw.
+        expect(
+          () => fresh.loadModelFile(
+            MecariModel.readings,
+            'mecari_readings.bin.xz',
+          ),
+          throwsUnsupportedError,
+        );
+        expect(
+          () => fresh.loadPronAlignerFile(pronAlignerFileName),
+          throwsUnsupportedError,
+        );
+        fresh.loadPronAligner(await modelBytes(pronAlignerFileName));
+      }
       expect(fresh.hasModel(MecariModel.readings), isTrue);
       expect(fresh.hasModel(MecariModel.prons), isTrue);
       expect(fresh.hasPronAligner, isTrue);

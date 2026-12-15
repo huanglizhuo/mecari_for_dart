@@ -1,3 +1,6 @@
+@TestOn('vm')
+library;
+
 import 'package:ffi/ffi.dart';
 import 'package:mecari_for_dart/src/ffi/bindings.g.dart' as bindings;
 import 'package:test/test.dart';
