@@ -48,8 +48,13 @@ jobs:
 
   build:
     needs: validate
+    # A called workflow cannot request more than the caller grants, and
+    # ci.yml's pages job declares pages/id-token write (it never runs
+    # under workflow_call, but the permissions are checked at startup).
     permissions:
       contents: read
+      pages: write
+      id-token: write
     uses: ./.github/workflows/ci.yml
 
   release:
