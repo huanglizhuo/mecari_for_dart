@@ -912,6 +912,11 @@ jobs:
         working-directory: example
         run: flutter analyze
 
+      - uses: ./.github/actions/models
+        with:
+          cache: ${{ runner.environment != 'self-hosted' }}
+          key-hash: ${{ hashFiles('tool/download_models.sh') }}
+
       - name: Fetch model assets (assets/models)
         working-directory: example
         run: tool/fetch_models.sh
@@ -938,19 +943,6 @@ jobs:
     # build/out needs the host library (`flutter build web` never does).
     needs: [plan, export, linux, dart]
     runs-on: ubuntu-24.04
-    # Job-level permissions replace the workflow-level `contents: read`
-    # (unspecified scopes become none): checkout, Pages deployment, OIDC.
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    concurrency:
-      # One deployment at a time, without cancelling an in-progress deploy.
-      group: pages
-      cancel-in-progress: false
     steps:
       # No submodules: the web build only needs the Dart package sources;
       # the wasm module comes from the cached web products.
@@ -969,13 +961,11 @@ jobs:
           native-key: ${{ needs.plan.outputs.native_key }}
 
       # The models ship same-origin with the site (the upstream release
-      # has no CORS); the cache avoids re-downloading ~96 MB per deploy.
-      # The key carries the models tag; bump it when the tag changes.
-      - name: Cache mecari model assets
-        uses: actions/cache@v4
+      # has no CORS). fetch_models.sh decompresses them from the shared
+      # .cache/models (cached like every other job's) into assets/models.
+      - uses: ./.github/actions/models
         with:
-          path: example/assets/models
-          key: pages-models-models-20261212
+          key-hash: ${{ hashFiles('tool/download_models.sh') }}
 
       - name: Fetch model assets (assets/models)
         working-directory: example
@@ -1001,6 +991,25 @@ jobs:
         with:
           path: example/build/web
 
+  pages-deploy:
+    # Separate job (the official Pages template): deploy-pages in the
+    # uploading job did not see the just-uploaded github-pages artifact
+    # ("No artifacts named github-pages"), three runs in a row.
+    needs: pages
+    runs-on: ubuntu-24.04
+    # Job-level permissions replace the workflow-level `contents: read`
+    # (unspecified scopes become none): Pages deployment, OIDC.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      # One deployment at a time, without cancelling an in-progress deploy.
+      group: pages
+      cancel-in-progress: false
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
