@@ -4,3 +4,7 @@ analyzer:
   exclude:
     # Scratch space (gitignored): reference templates, native build trees.
     - build/**
+    # The Flutter example app: its packages need the Flutter SDK to resolve
+    # (checked by the example job with `flutter analyze`), so `dart analyze`
+    # in a Flutter-less environment (the CI dart job) must not touch it.
+    - example/**

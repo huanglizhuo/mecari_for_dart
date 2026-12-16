@@ -171,6 +171,9 @@ jobs:
           key: models-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/download_models.sh') }}
           restore-keys: models-${{ runner.os }}-${{ runner.arch }}-
 
+      - name: Download models
+        run: tool/download_models.sh
+
       - name: Build (native architecture, no emulation)
         run: native/scripts/build_linux.sh ${{ matrix.target }}
 
@@ -302,7 +305,7 @@ jobs:
 
       - uses: dart-lang/setup-dart@v1
         with:
-          dart-sdk-version: 3.13.7
+          sdk: 3.13.7
 
       - name: Dart tests
         run: |
@@ -401,10 +404,12 @@ jobs:
           key: models-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/download_models.sh') }}
           restore-keys: models-${{ runner.os }}-${{ runner.arch }}-
 
+      # Note: the action's input is `sdk` (a wrong name like
+      # dart-sdk-version is silently ignored and installs latest stable).
       - uses: dart-lang/setup-dart@v1
         if: runner.environment != 'self-hosted'
         with:
-          dart-sdk-version: 3.13.7
+          sdk: 3.13.7
 
       - name: Download models
         run: tool/download_models.sh
