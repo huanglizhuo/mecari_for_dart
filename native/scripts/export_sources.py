@@ -22,8 +22,11 @@ What it does:
      is copied into <out>/src/. Include dirs under bazel-out that are not
      one of the two gen "roots" (virtual include trees) are materialised
      by copying their symlink trees (minus _objs).
-  6. Emits <out>/CMakeLists.txt (SHARED library mecari_for_dart + optional
-     mecari_smoke executable) and <out>/manifest.json.
+  6. Emits <out>/CMakeLists.txt (SHARED library mecari_for_dart plus the
+     mecari_smoke and mecari_bench executables) and <out>/manifest.json.
+     Third-party sources off the hot path get -Oz appended to their
+     per-source COMPILE_OPTIONS (OZ_SOURCE_PREFIXES below, T26); hot-path
+     sources keep the build type's -O3.
 
 The export is deterministic: the output tree is wiped and every list is
 sorted, so two runs over the same inputs diff clean.
@@ -55,6 +58,22 @@ DROP_PREFIXES = ("-frandom-seed", "-W", "-O")
 # them arrive via the action input closure, so no tree is materialised.
 GEN_ROOT = "src/gen"
 GEN_REPO_ROOT_RE = re.compile(r"^src/gen/external/[^/]+$")
+
+# T26: exported third-party modules that are off the analyze/load hot path
+# get -Oz appended to their per-source COMPILE_OPTIONS (the flag lands
+# after CMAKE_<LANG>_FLAGS_RELEASE's -O3, so it wins). Everything else --
+# src/main, gloop+, marisa-trie+, flatbuffers+, xz+, xxhash+,
+# subako_nlp+ and all generated code under src/gen -- keeps -O3.
+# Per-group bench data (docs/tasks/reports/T26.md): abseil-cpp+ was moved
+# back to -O3 (+12.3% analyze at -Oz, > 2% rule); the groups kept here
+# measured within noise on analyze and <= 1.8% on load.
+# Deliberately not configurable: edit this list to change the policy.
+OZ_SOURCE_PREFIXES = (
+    "src/external/icu+/",
+    "src/external/libunibreak+/",
+    "src/external/protobuf+/",
+    "src/external/re2+/",
+)
 
 PATH_CHARS_RE = re.compile(r"^[A-Za-z0-9._+/-]+$")
 
@@ -422,6 +441,8 @@ def main():
     for extra_src, extra_dst in [
             (os.path.join(native, "test", "mecari_smoke.c"),
              os.path.join(out, "mecari_smoke.c")),
+            (os.path.join(native, "test", "mecari_bench.c"),
+             os.path.join(out, "mecari_bench.c")),
             (os.path.join(native, "bazel", "mecari_exports.map"),
              os.path.join(out, "mecari_exports.map"))]:
         if not os.path.isfile(extra_src):
@@ -494,6 +515,8 @@ def main():
     w("  -fvisibility=hidden -fvisibility-inlines-hidden)")
     w("")
     w("# ---- per-source compile settings exported from the Bazel actions ----")
+    w("# T26: sources under the OZ_SOURCE_PREFIXES third-party modules get")
+    w("# -Oz appended (size-optimized); hot-path sources keep Release -O3.")
     for value, idx in sorted(def_tables.items(), key=lambda kv: kv[1]):
         w("set(GRP_DEF_%d \"%s\")" % (idx, cmake_escape_define(value) if value else ""))
     for value, idx in sorted(inc_tables.items(), key=lambda kv: kv[1]):
@@ -501,11 +524,8 @@ def main():
     for value, idx in sorted(opt_tables.items(), key=lambda kv: kv[1]):
         w("set(GRP_OPT_%d \"%s\")" % (idx, value))
     w("")
-    for key in ordered_groups:
-        files = sorted(groups[key])
-        di, ii, oi = (def_tables[cmake_list(key[0])],
-                      inc_tables[cmake_list(["${CMAKE_CURRENT_SOURCE_DIR}/" + p for p in key[1]])],
-                      opt_tables[cmake_list(list(key[2]))])
+
+    def emit_group_properties(files, di, ii, oi, oz, group_has_options):
         w("set_source_files_properties(")
         for f in files:
             p = by_source[f]["rewritten"]
@@ -515,9 +535,34 @@ def main():
         w("  PROPERTIES")
         w("  COMPILE_DEFINITIONS \"${GRP_DEF_%d}\"" % di)
         w("  INCLUDE_DIRECTORIES \"${GRP_INC_%d}\"" % ii)
-        w("  COMPILE_OPTIONS \"${GRP_OPT_%d}\"" % oi)
+        if oz:
+            # "-Oz" alone when the group has no other options: ";-Oz"
+            # would pass an empty flag to the compiler.
+            opt = "-Oz" if not group_has_options else "${GRP_OPT_%d};-Oz" % oi
+        else:
+            opt = "${GRP_OPT_%d}" % oi
+        w("  COMPILE_OPTIONS \"%s\"" % opt)
         w(")")
         w("")
+
+    for key in ordered_groups:
+        files = sorted(groups[key])
+        di, ii, oi = (def_tables[cmake_list(key[0])],
+                      inc_tables[cmake_list(["${CMAKE_CURRENT_SOURCE_DIR}/" + p for p in key[1]])],
+                      opt_tables[cmake_list(list(key[2]))])
+        # T26: one group can mix -Oz and -O3 origins, so split the
+        # emission by flag variant (groups are currently homogeneous, but
+        # the grouping is input-dependent).
+        plain, oz = [], []
+        for f in files:
+            if by_source[f]["rewritten"].startswith(OZ_SOURCE_PREFIXES):
+                oz.append(f)
+            else:
+                plain.append(f)
+        if plain:
+            emit_group_properties(plain, di, ii, oi, False, bool(key[2]))
+        if oz:
+            emit_group_properties(oz, di, ii, oi, True, bool(key[2]))
     w("target_sources(mecari_for_dart PRIVATE")
     chunk = []
     for src in sources:
@@ -547,7 +592,9 @@ def main():
     w("    PROPERTIES")
     w("    COMPILE_DEFINITIONS \"${GRP_DEF_%d}\"" % di)
     w("    INCLUDE_DIRECTORIES \"${GRP_INC_%d}\"" % ii)
-    w("    COMPILE_OPTIONS \"${GRP_OPT_%d}\"" % oi)
+    # T26: win-only sources follow OZ_SOURCE_PREFIXES like any other.
+    w("    COMPILE_OPTIONS \"${GRP_OPT_%d}%s\""
+      % (oi, ";-Oz" if win_cc.startswith(OZ_SOURCE_PREFIXES) else ""))
     w("  )")
     w("  target_sources(mecari_for_dart PRIVATE %s)" % win_cc)
     w("endif()")
@@ -579,6 +626,13 @@ def main():
     w("target_include_directories(mecari_smoke PRIVATE")
     w("  ${CMAKE_CURRENT_SOURCE_DIR}/src/main/mecari_for_dart/include)")
     w("target_link_libraries(mecari_smoke PRIVATE mecari_for_dart)")
+    w("")
+    w("# ---- micro-benchmark (native/test/mecari_bench.c, T26) ----")
+    w("add_executable(mecari_bench mecari_bench.c)")
+    w("set_source_files_properties(mecari_bench.c PROPERTIES COMPILE_OPTIONS \"-std=c99\")")
+    w("target_include_directories(mecari_bench PRIVATE")
+    w("  ${CMAKE_CURRENT_SOURCE_DIR}/src/main/mecari_for_dart/include)")
+    w("target_link_libraries(mecari_bench PRIVATE mecari_for_dart)")
     with open(os.path.join(out, "CMakeLists.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
 
