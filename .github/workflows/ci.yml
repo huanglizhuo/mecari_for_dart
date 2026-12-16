@@ -67,7 +67,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Literal `ci-` prefix, not github.workflow: under workflow_call that
+  # is the caller's name ("release"), which made this group equal to
+  # release.yml's own `release-<ref>` group and deadlocked the release.
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
