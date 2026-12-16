@@ -1,0 +1,127 @@
+# Releasing mecari_for_dart
+
+This is the release procedure for `mecari_for_dart`. The release consists of:
+
+1. a **GitHub Release** carrying the prebuilt native libraries (10 targets)
+   plus the web assets (`mecari_for_dart.js` / `mecari_for_dart.wasm`) and a
+   `SHA256SUMS` file, and
+2. the **pub.dev package**, whose build hook and `setup_web` command
+   download those assets by version and verify them against the sha256
+   table in `lib/src/native_hashes.dart`.
+
+Assets on the GitHub Release are the source of truth. The hash table is
+written *after* the release exists (step 4), which is why the tag may point
+at a commit *before* the hash commit: downloads are resolved by version
+number, not by commit, and the pub package content comes from the step-4
+commit.
+
+## Prerequisites
+
+- `gh` (GitHub CLI) installed and authenticated with push rights to
+  `huanglizhuo/mecari_for_dart`.
+- Dart SDK (any 3.13.x) on PATH.
+- Push access to `main` and the ability to create tags.
+- A green `ci` run on `main` for the release commit (see step 1).
+
+CI builds every asset on GitHub-hosted runners — including the Apple
+targets, on the `xcode-27` image (macOS 27.0.1, arm64, Xcode 27.2; see
+[runner-images](https://github.com/actions/runner-images)) — so no local
+build is required for a release. (If a hosted image with Xcode ≥ 27 were
+ever unavailable, the fallback is to build the Apple targets locally with
+`native/scripts/build_apple.sh` and add them with
+`gh release upload <tag> build/release/*`.)
+
+## Steps
+
+### 1. Update the version and the changelog
+
+Bump the version in **all three** places (release.yml checks that they
+match):
+
+- `pubspec.yaml` — `version:`
+- `lib/src/release_info.dart` — `const String packageVersion`
+- `CHANGELOG.md` — add a `## <version>` section (the release notes are
+  extracted from it by `.github/workflows/release.yml`)
+
+Commit and push to `main`, then wait for the
+[ci workflow](https://github.com/huanglizhuo/mecari_for_dart/actions/workflows/ci.yml)
+to pass.
+
+```bash
+git add pubspec.yaml lib/src/release_info.dart CHANGELOG.md
+git commit -m "chore: bump version to <version>"
+git push origin main
+```
+
+### 2. Tag
+
+```bash
+git tag v<version>
+git push origin v<version>
+```
+
+Pushing a `v*` tag triggers `.github/workflows/release.yml`, which:
+
+- validates that the tag (without `v`) equals both the `pubspec.yaml`
+  version and the `packageVersion` constant,
+- runs the full build via `ci.yml` (`workflow_call`),
+- packages the 12 assets with `tool/package_release.sh build/release`
+  (failing if any target is missing) and writes `SHA256SUMS`,
+- creates a **draft** release titled `v<version>` with the CHANGELOG
+  section as notes — marked `--prerelease` when the version contains a
+  `-` (e.g. `0.1.0-dev.1`).
+
+### 3. Publish the draft
+
+Check the draft release
+(`gh release view v<version> --web`): all 12 assets plus `SHA256SUMS`
+must be present, and the sizes should be in the usual range (~4–5.5 MB
+per native library, ~3.9 MB wasm). Then:
+
+```bash
+gh release edit v<version> --draft=false
+```
+
+### 4. Write the native hashes
+
+```bash
+dart run tool/update_native_hashes.dart --release v<version>
+git add lib/src/native_hashes.dart
+git commit -m "chore: native hashes for v<version>"
+git push origin main
+```
+
+This downloads the release assets, verifies them, and rewrites
+`lib/src/native_hashes.dart` with the sha256 table (including the
+`web-js` / `web-wasm` entries). From this commit on, plain
+`dart pub get` / `flutter pub get` resolves the prebuilt binaries without
+a local build.
+
+### 5. Publish to pub
+
+```bash
+dart pub publish --dry-run
+dart pub publish
+```
+
+Publish from the step-4 commit (the tag pointing at the earlier commit is
+fine).
+
+### 6. Verify the published package
+
+Install the package into a fresh app and run it on every platform you can
+reach — this is T21's post-publish verification script/report.
+
+## Troubleshooting
+
+- **The release workflow failed after creating a partial draft:**
+  delete the draft (`gh release delete v<version>`), delete the tag if
+  needed (`git push origin :refs/tags/v<version>`), fix the problem on
+  `main`, re-tag.
+- **A build job failed on the tag but passed on `main`:** usually a
+  flaky runner or network. Re-run the failed jobs
+  (`gh run rerun <run-id> --failed`); the draft is only created at the
+  very end of the workflow.
+- **`gh release create` fails with "release already exists":** a draft
+  from an earlier attempt is still there — inspect it with
+  `gh release view v<version>` before deleting.

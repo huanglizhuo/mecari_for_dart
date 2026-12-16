@@ -1,0 +1,131 @@
+# T14: draft GitHub Release with the prebuilt assets.
+#
+# Triggered by pushing a v* tag. The build jobs are reused from ci.yml via
+# workflow_call (no duplicated logic); this workflow only validates the tag,
+# gathers the artifacts into the build/out layout, packages them with
+# tool/package_release.sh, and creates a draft release. Publishing to pub
+# happens manually afterwards (see RELEASING.md).
+
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the tag matches the package version
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PUBSPEC_VERSION="$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml)"
+          CONST_VERSION="$(sed -n "s/^const String packageVersion = '\(.*\)';$/\1/p" lib/src/release_info.dart)"
+          echo "tag:            ${GITHUB_REF_NAME}"
+          echo "pubspec.yaml:   ${PUBSPEC_VERSION}"
+          echo "release_info:   ${CONST_VERSION}"
+          if [ -z "$PUBSPEC_VERSION" ] || [ -z "$CONST_VERSION" ]; then
+            echo "error: could not read the version from pubspec.yaml and/or lib/src/release_info.dart" >&2
+            exit 1
+          fi
+          if [ "$TAG_VERSION" != "$PUBSPEC_VERSION" ] || [ "$TAG_VERSION" != "$CONST_VERSION" ]; then
+            echo "error: tag, pubspec.yaml version, and lib/src/release_info.dart packageVersion must all match" >&2
+            exit 1
+          fi
+
+  build:
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download all build artifacts into build/out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for artifact in apple android linux-arm64 linux-x64 windows-x64 web; do
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir build/out
+          done
+
+      - name: Package release assets
+        run: tool/package_release.sh build/release
+
+      - name: Require the complete asset set
+        run: |
+          set -euo pipefail
+          missing=0
+          for asset in \
+            libmecari_for_dart-macos-arm64.dylib \
+            libmecari_for_dart-macos-x64.dylib \
+            libmecari_for_dart-ios-arm64.dylib \
+            libmecari_for_dart-ios-sim-arm64.dylib \
+            libmecari_for_dart-ios-sim-x64.dylib \
+            libmecari_for_dart-android-arm64.so \
+            libmecari_for_dart-android-x64.so \
+            libmecari_for_dart-linux-arm64.so \
+            libmecari_for_dart-linux-x64.so \
+            libmecari_for_dart-windows-x64.dll \
+            mecari_for_dart.js \
+            mecari_for_dart.wasm; do
+            if [ ! -f "build/release/$asset" ]; then
+              echo "error: missing release asset: $asset" >&2
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+          echo "all 12 release assets present"
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          start="$(grep -nE "^## (\[)?${VERSION}(\])?([[:space:]]|$)" CHANGELOG.md | head -n1 | cut -d: -f1 || true)"
+          if [ -z "$start" ]; then
+            echo "error: CHANGELOG.md has no section for $VERSION (expected a '## $VERSION' or '## [$VERSION]' heading)" >&2
+            exit 1
+          fi
+          end="$(awk -v s="$start" 'NR > s && /^## / { print NR; exit }' CHANGELOG.md)"
+          if [ -z "$end" ]; then
+            end=$(( $(wc -l < CHANGELOG.md) + 1 ))
+          fi
+          sed -n "$((start + 1)),$((end - 1))p" CHANGELOG.md > build/release-notes.md
+          while [ -s build/release-notes.md ] && [ -z "$(tail -n 1 build/release-notes.md)" ]; do
+            sed -i '$d' build/release-notes.md
+          done
+          cat build/release-notes.md
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          args=(--draft --title "$TAG" --notes-file build/release-notes.md)
+          case "$VERSION" in
+            *-*) args+=(--prerelease) ;;
+          esac
+          gh release create "$TAG" "${args[@]}" build/release/*

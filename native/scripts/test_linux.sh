@@ -5,9 +5,12 @@
 # package user on Linux hits).
 #
 # Usage: test_linux.sh <linux-arm64 | linux-x64> [--smoke-only]
-#   --smoke-only: run only test/ffi_smoke_test.dart. x64 runs under
-#   Rosetta/QEMU emulation and can be slow; the task file allows the
+#   --smoke-only: run only the C smoke + test/ffi_smoke_test.dart. x64 runs
+#   under Rosetta/QEMU emulation and can be slow; the task file allows the
 #   reduced set there if the full run is too slow.
+#
+# The C smoke test (build/cmake-<target>/mecari_smoke, from build_linux.sh)
+# runs first, then the Dart suite.
 #
 # The repo is mounted read-only and the package subset is copied to
 # /tmp/work inside the container, so the host .dart_tool/ (macOS paths) and
@@ -70,6 +73,15 @@ docker run --rm \
   "$IMAGE" \
   bash -c '
     set -euo pipefail
+    # C smoke first (T16 acceptance flow): the build-tree mecari_smoke
+    # loads the freshly built library (CMake build-tree rpath) and checks
+    # the golden expectations against .cache/models.
+    smoke=/work/build/cmake-$MECARI_TARGET/mecari_smoke
+    if [ ! -x "$smoke" ]; then
+      echo "test_linux.sh: $smoke not found; run native/scripts/build_linux.sh $MECARI_TARGET first" >&2
+      exit 1
+    fi
+    "$smoke" /work/.cache/models
     export PATH=/work/.cache/tools/dart-sdk-3.13.7-linux-$MECARI_SDK_ARCH/bin:$PATH
     # Copy the package subset (the /work mount is read-only, so the host
     # .dart_tool/ and pubspec.lock are never touched; the pub cache lives

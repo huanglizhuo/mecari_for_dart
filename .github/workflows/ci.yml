@@ -1,0 +1,480 @@
+# T14: continuous integration.
+#
+# Builds the native libraries for every supported target plus the web
+# (wasm) build, and runs the package tests. The build jobs run on every
+# push to main, every pull request, and from release.yml (workflow_call)
+# when a v* tag is pushed.
+#
+# All build/test logic lives in the repository scripts
+# (native/scripts/*.sh, tool/*.sh); this file only orchestrates runners,
+# caches, artifacts, and toolchain setup. CI-only behavior of those
+# scripts is switched with environment variables:
+#   MECARI_DOCKER_NO_NAMED_VOLUME=1 - mount build/bazel-cache (host
+#     directory) instead of the Docker named volume so actions/cache can
+#     persist the Bazel disk cache.
+#   MECARI_DOCKER_APPLY_PATCHES=1   - apply the export patches inside the
+#     container (on Linux runners the export is written by container
+#     root, which the unprivileged host user cannot patch).
+#
+# Artifacts (each preserves its path below build/out so every consumer
+# can reconstruct the AGENTS.md layout by downloading into build/out with
+# merge-multiple):
+#   export        build/export (the Bazel-free CMake source tree)
+#   web           build/out/web
+#   apple         build/out/{macos,ios}-*  (5 dylibs)
+#   android       build/out/android-{arm64,x64}
+#   linux-arm64   build/out/linux-arm64
+#   linux-x64     build/out/linux-x64
+#   windows-x64   build/out/windows-x64 (DLL)
+#   windows-smoke build/cmake-windows-x64/mecari_smoke.exe (run on a real
+#                 Windows runner by the windows-test job)
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  export:
+    runs-on: ubuntu-24.04-arm
+    env:
+      MECARI_DOCKER_NO_NAMED_VOLUME: "1"
+      MECARI_DOCKER_APPLY_PATCHES: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Record upstream submodule commit (Bazel cache key)
+        id: sub
+        run: echo "sha=$(git rev-parse HEAD:third_party/mecari)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Bazel output base
+        uses: actions/cache@v4
+        with:
+          path: build/bazel-cache
+          key: bazel-${{ steps.sub.outputs.sha }}-${{ hashFiles('native/**') }}
+          restore-keys: |
+            bazel-${{ steps.sub.outputs.sha }}-
+            bazel-
+
+      - name: Cache pinned build tools
+        uses: actions/cache@v4
+        with:
+          path: .cache/tools
+          key: tools-${{ runner.arch }}-${{ hashFiles('native/scripts/fetch_tools.sh') }}
+
+      - name: Cache mecari models
+        uses: actions/cache@v4
+        with:
+          path: .cache/models
+          key: models-${{ runner.os }}-${{ hashFiles('tool/download_models.sh') }}
+          restore-keys: models-${{ runner.os }}-
+
+      - name: Export the Bazel compile closure
+        run: native/scripts/export.sh
+
+      - name: Build the wasm ES module
+        run: native/scripts/build_web.sh
+
+      - name: Download models
+        run: tool/download_models.sh
+
+      - name: Web smoke test (node)
+        run: node native/test/web_smoke.mjs .cache/models
+
+      - name: Upload export artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: export
+          path: build/export
+
+      - name: Upload web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: build/out
+
+  linux:
+    needs: export
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: linux-x64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    env:
+      MECARI_DOCKER_NO_NAMED_VOLUME: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Download export artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: export
+          path: build/export
+
+      - name: Cache pinned build tools
+        uses: actions/cache@v4
+        with:
+          path: .cache/tools
+          key: tools-${{ runner.arch }}-${{ hashFiles('native/scripts/fetch_tools.sh') }}
+
+      - name: Cache mecari models
+        uses: actions/cache@v4
+        with:
+          path: .cache/models
+          key: models-${{ runner.os }}-${{ hashFiles('tool/download_models.sh') }}
+          restore-keys: models-${{ runner.os }}-
+
+      - name: Build (native architecture, no emulation)
+        run: native/scripts/build_linux.sh ${{ matrix.target }}
+
+      - name: C smoke test + Dart tests in the Linux container
+        run: native/scripts/test_linux.sh ${{ matrix.target }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: build/out
+
+  android:
+    needs: export
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Download export artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: export
+          path: build/export
+
+      - name: Set up NDK 28.2
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: 28.2.13676358
+
+      - name: Build android-arm64 and android-x64
+        run: |
+          native/scripts/build_android.sh android-arm64
+          native/scripts/build_android.sh android-x64
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: build/out
+
+  windows-build:
+    # Cross-compiled with llvm-mingw on Linux (native/scripts/build_windows.sh).
+    needs: export
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Download export artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: export
+          path: build/export
+
+      - name: Cache llvm-mingw toolchain
+        uses: actions/cache@v4
+        with:
+          path: .cache/toolchains
+          key: toolchains-${{ runner.os }}-${{ hashFiles('native/scripts/fetch_llvm_mingw.sh') }}
+
+      - name: Cross-compile windows-x64
+        run: native/scripts/build_windows.sh
+
+      - name: Upload DLL artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: build/out
+
+      - name: Upload smoke executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke
+          path: build/cmake-windows-x64/mecari_smoke.exe
+
+  windows-test:
+    # First run of the cross-compiled DLL on real Windows: the C smoke test
+    # (mecari_smoke.exe) and the full Dart test suite against the downloaded
+    # build/out layout (local_build_dir).
+    needs: windows-build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Download windows-x64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: build/out
+          merge-multiple: true
+
+      - name: Download smoke executable artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-smoke
+          path: build/cmake-windows-x64
+
+      - name: Cache mecari models
+        uses: actions/cache@v4
+        with:
+          path: .cache/models
+          key: models-${{ runner.os }}-${{ hashFiles('tool/download_models.sh') }}
+          restore-keys: models-${{ runner.os }}-
+
+      - name: Download models
+        shell: bash
+        run: tool/download_models.sh
+
+      - name: C smoke test
+        shell: bash
+        run: |
+          cp build/out/windows-x64/libmecari_for_dart.dll build/cmake-windows-x64/
+          ./build/cmake-windows-x64/mecari_smoke.exe .cache/models
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          dart-sdk-version: 3.13.7
+
+      - name: Dart tests
+        run: |
+          dart pub get
+          dart test
+
+  apple:
+    # The xcode-27 image (macOS 27.0.1 arm64) ships Xcode 27.2/27.1/27.0
+    # plus CMake and Ninja; Xcode >= 27 provides libc++ 22 (AGENTS.md).
+    # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
+    needs: export
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          echo | clang++ -dM -E -x c++ - -std=c++20 | grep '#define _LIBCPP_VERSION'
+
+      - name: Download export artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: export
+          path: build/export
+
+      - name: Cache mecari models
+        uses: actions/cache@v4
+        with:
+          path: .cache/models
+          key: models-${{ runner.os }}-${{ hashFiles('tool/download_models.sh') }}
+          restore-keys: models-${{ runner.os }}-
+
+      - name: Download models
+        run: tool/download_models.sh
+
+      - name: Build all five Apple targets
+        run: |
+          for target in macos-arm64 macos-x64 ios-arm64 ios-sim-arm64 ios-sim-x64; do
+            native/scripts/build_apple.sh "$target"
+          done
+
+      - name: macOS arm64 smoke test
+        run: build/cmake-macos-arm64/mecari_smoke .cache/models
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apple
+          path: build/out
+
+  dart:
+    # Package-level checks on the same image as the apple job: analyzer,
+    # VM tests against the prebuilt macos-arm64 dylib, and the Chrome web
+    # tests (dart2js + dart2wasm) against the wasm artifact.
+    needs: [apple, export]
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Download apple artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: apple
+          path: build/out
+          merge-multiple: true
+
+      - name: Download web artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: build/out
+          merge-multiple: true
+
+      - name: Cache mecari models
+        uses: actions/cache@v4
+        with:
+          path: .cache/models
+          key: models-${{ runner.os }}-${{ hashFiles('tool/download_models.sh') }}
+          restore-keys: models-${{ runner.os }}-
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          dart-sdk-version: 3.13.7
+
+      - name: Download models
+        run: tool/download_models.sh
+
+      - name: dart analyze --fatal-infos
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+
+      - name: dart test
+        run: dart test
+
+      - name: Web tests (dart2js + dart2wasm in Chrome)
+        run: tool/test_web.sh
+
+  example:
+    # The Flutter example app: analyzer + macos/web/apk/ios-simulator builds
+    # on the Apple image, linux build on ubuntu-24.04 (T19 added the linux
+    # platform). All builds use the hook's local_build_dir (../build/out),
+    # i.e. exactly the artifacts produced by the jobs above.
+    needs: [apple, android, export]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Download apple artifact
+        if: runner.os == 'macOS'
+        uses: actions/download-artifact@v4
+        with:
+          name: apple
+          path: build/out
+          merge-multiple: true
+
+      - name: Download android artifact
+        if: runner.os == 'macOS'
+        uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: build/out
+          merge-multiple: true
+
+      - name: Download web artifact
+        if: runner.os == 'macOS'
+        uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: build/out
+          merge-multiple: true
+
+      - name: Download linux-x64 artifact
+        if: runner.os == 'Linux'
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-x64
+          path: build/out
+          merge-multiple: true
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.8
+
+      - name: Select Xcode 27.2
+        if: runner.os == 'macOS'
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+
+      - name: Install Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev liblzma-dev libstdc++-13-dev
+
+      - name: flutter pub get
+        working-directory: example
+        run: flutter pub get
+
+      - name: flutter analyze
+        if: runner.os == 'macOS'
+        working-directory: example
+        run: flutter analyze
+
+      - name: Fetch model assets (assets/models)
+        if: runner.os == 'macOS'
+        working-directory: example
+        run: tool/fetch_models.sh
+
+      - name: Install web assets (example/web)
+        if: runner.os == 'macOS'
+        working-directory: example
+        run: tool/prepare_web.sh
+
+      - name: flutter build macos
+        if: runner.os == 'macOS'
+        working-directory: example
+        run: flutter build macos
+
+      - name: flutter build web
+        if: runner.os == 'macOS'
+        working-directory: example
+        run: flutter build web
+
+      - name: flutter build apk
+        if: runner.os == 'macOS'
+        working-directory: example
+        run: flutter build apk --target-platform android-arm64,android-x64
+
+      - name: flutter build ios --simulator
+        if: runner.os == 'macOS'
+        working-directory: example
+        run: flutter build ios --simulator --no-codesign
+
+      - name: flutter build linux
+        if: runner.os == 'Linux'
+        working-directory: example
+        run: flutter build linux

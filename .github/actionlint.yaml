@@ -1,0 +1,9 @@
+# actionlint configuration.
+#
+# `xcode-27` is a GitHub-hosted runner image label (macOS 27 arm64 with
+# Xcode 27.x, https://github.com/actions/runner-images) that is newer than
+# the label database bundled with the rhysd/actionlint Docker image. Remove
+# this entry once actionlint knows the label.
+self-hosted-runner:
+  labels:
+    - xcode-27

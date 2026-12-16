@@ -6,7 +6,7 @@
 #
 # Files already present with a matching SHA-256 are skipped. After
 # downloading, every file listed in SHA256SUMS.txt that exists is verified
-# with `shasum -a 256 -c`; any mismatch exits non-zero.
+# with `sha256sum -c` (or `shasum -a 256 -c`); any mismatch exits non-zero.
 set -euo pipefail
 
 MODELS_TAG=models-20261212
@@ -25,13 +25,22 @@ MODEL_FILES=(
 
 mkdir -p "$DEST"
 
+# SHA-256 tooling: GitHub's Ubuntu and Windows (Git Bash) runners ship
+# sha256sum but not the perl-based shasum; macOS ships shasum and (newer
+# releases) an Apple sha256sum. Both write the same "digest  filename"
+# lines, but only sha256sum reads them from stdin with an explicit "-"
+# file argument (Apple's sha256sum -c without a file just prints usage).
+if command -v sha256sum >/dev/null 2>&1; then
+  actual_sha() { sha256sum "$1" | awk '{ print $1 }'; }
+  check_sums() { sha256sum -c -; }
+else
+  actual_sha() { shasum -a 256 "$1" | awk '{ print $1 }'; }
+  check_sums() { shasum -a 256 -c; }
+fi
+
 # Expected SHA-256 of a file per SHA256SUMS.txt (empty if not listed).
 expected_sha() {
   awk -v f="$1" '$2 == f { print $1 }' "$DEST/SHA256SUMS.txt" 2>/dev/null || true
-}
-
-actual_sha() {
-  shasum -a 256 "$1" | awk '{ print $1 }'
 }
 
 # Fetch SHA256SUMS.txt if missing or if it fails to list every model file.
@@ -64,4 +73,4 @@ while read -r sha name; do
   [[ -n "$sha" && -n "$name" ]] || continue
   [[ -f "$DEST/$name" ]] || continue
   printf '%s  %s\n' "$sha" "$name"
-done < "$DEST/SHA256SUMS.txt" | (cd "$DEST" && shasum -a 256 -c)
+done < "$DEST/SHA256SUMS.txt" | (cd "$DEST" && check_sums)
