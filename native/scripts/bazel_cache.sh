@@ -5,10 +5,19 @@
 #
 # Bazel must run on the named volume (a real Linux filesystem in the Docker
 # VM): its processwrapper sandbox fails on macOS Docker bind mounts, which
-# route through the FUSE file-sharing layer ("Could not copy inputs into
-# sandbox ... ENOENT"). A plain recursive copy through the bind mount works
-# fine, so CI caches the volume by shuttling it to/from build/bazel-cache
-# with this script instead of bind-mounting that directory as the cache.
+# route through the FUSE file-sharing layer. A plain recursive copy through
+# the bind mount works fine, so CI caches the volume by shuttling it
+# to/from build/bazel-cache with this script instead of bind-mounting that
+# directory as the cache.
+#
+# The copy is a tar stream inside the container, so that nothing ever tries
+# to replicate Bazel's special file modes: test output directories
+# (bazel-out/*/testlogs) are written read-only, and `cp -a`/`tar` mode
+# restoration on the host fails with "Permission denied" through the FUSE
+# layer. testlogs are excluded outright (they are test artifacts, not
+# build cache); everything else -- the repository/disk cache
+# (_bazel_root/cache), the Bazel installs, and the action cache + built
+# outputs under the execroot -- is what makes subsequent builds warm.
 #
 # Usage: bazel_cache.sh restore|save
 #   restore  build/bazel-cache -> volume (no-op when the host directory is
@@ -45,17 +54,22 @@ volume_empty() {
     bash -c 'ls -A /cache' 2>/dev/null)" ]
 }
 
-# Prune then copy, so the destination mirrors the source exactly.
-# find -mindepth 1 -delete also removes dotfiles and never touches the
-# mountpoint directory itself.
-shuttle() { # <src-container-path> <dst-container-path> <prune-dst>
+# Tar stream <src> -> <dst> (container paths), pruning <dst> first and
+# restoring neither owner nor permissions (see the header comment; GNU tar
+# in the pinned CI image supports the --no-same-*/--warning flags).
+# --warning=no-timestamp: Bazel's install base carries deliberately
+# future mtimes; the warning is noise, the timestamps are preserved as-is.
+shuttle() { # <src> <dst>
   docker run --rm \
     -v "$CACHE_VOL:/cache" \
     -v "$HOST_CACHE:/host" \
     "$IMAGE" \
     bash -c "set -euo pipefail
-             if [ '$3' = yes ]; then find '$2' -mindepth 1 -delete; fi
-             cp -a '$1'/. '$2'/"
+             find '$2' -mindepth 1 -delete
+             cd '$1'
+             tar -cf - --exclude=testlogs . \\
+               | tar -xf - -C '$2' --no-same-owner --no-same-permissions \\
+                       --warning=no-timestamp"
 }
 
 case "$MODE" in
@@ -65,7 +79,7 @@ case "$MODE" in
       exit 0
     fi
     echo "bazel_cache: restoring $HOST_CACHE -> volume $CACHE_VOL"
-    shuttle /host /cache yes
+    shuttle /host /cache
     echo "bazel_cache: restore done"
     ;;
   save)
@@ -73,9 +87,9 @@ case "$MODE" in
       echo "bazel_cache: save: nothing to do (volume $CACHE_VOL absent or empty)"
       exit 0
     fi
-    echo "bazel_cache: saving volume $CACHE_VOL -> $HOST_CACHE"
+    echo "bazel_cache: saving volume $CACHE_VOL -> $HOST_CACHE (testlogs excluded)"
     mkdir -p "$HOST_CACHE"
-    shuttle /cache /host yes
+    shuttle /cache /host
     echo "bazel_cache: save done"
     ;;
   *)

@@ -134,10 +134,13 @@ Notes:
   the default (variable unset) is always the GitHub-hosted labels.
 - On the self-hosted runner the toolchain setup steps are skipped and the
   machine's own Xcode 27.2, NDK 28.2, Dart 3.13, and Flutter 3.47.8 are
-  used; no `sudo`, no global installs, no apt.
-- The runner executes at most one job at a time, and it shares the Docker
-  named volume `mecari-for-dart-bazel-cache` with local development —
-  avoid running local Bazel builds while a runner job is building.
+  used; the Bazel cache steps are skipped too — the Docker named volume
+  `mecari-for-dart-bazel-cache` is persistent on that machine, so there is
+  nothing to shuttle (and it may carry read-only testlogs from local
+  `bazel test` runs that a save would refuse to copy).
+- The runner executes at most one job at a time, and it shares that volume
+  with local development — avoid running local Bazel builds while a runner
+  job is building.
 - Turn the variable back **off** before pushing a tag: releases must be
   built by the hosted images so the artifacts match what users get.
 

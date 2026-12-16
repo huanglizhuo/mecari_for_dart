@@ -17,7 +17,9 @@
 # must run on the Docker named volume (its processwrapper sandbox breaks
 # on bind mounts through the macOS Docker FUSE sharing layer), so the
 # volume contents are shuttled to/from build/bazel-cache (the
-# actions/cache path) around the build.
+# actions/cache path) around the build — hosted runners only; on the
+# self-hosted runner the named volume is persistent, so the cache and
+# shuttle steps are skipped there entirely.
 #
 # Debugging on a local self-hosted runner: set the repository variable
 # MECARI_SELF_HOSTED=true and the build jobs below (export, linux, android,
@@ -71,7 +73,12 @@ jobs:
         id: sub
         run: echo "sha=$(git rev-parse HEAD:third_party/mecari)" >> "$GITHUB_OUTPUT"
 
+      # The Bazel cache steps are hosted-only: the self-hosted runner uses
+      # the machine's persistent named volume directly, so there is nothing
+      # to cache or shuttle (and its volume may carry read-only testlogs
+      # from local `bazel test` runs that a save would choke on).
       - name: Cache Bazel output base
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: build/bazel-cache
@@ -81,6 +88,7 @@ jobs:
             bazel-
 
       - name: Restore Bazel cache into the Docker volume
+        if: runner.environment != 'self-hosted'
         run: native/scripts/bazel_cache.sh restore
 
       - name: Cache pinned build tools
@@ -103,7 +111,7 @@ jobs:
         run: native/scripts/build_web.sh
 
       - name: Save Bazel cache from the Docker volume
-        if: always()
+        if: always() && runner.environment != 'self-hosted'
         run: native/scripts/bazel_cache.sh save
 
       - name: Download models
