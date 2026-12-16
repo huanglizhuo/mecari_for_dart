@@ -267,6 +267,26 @@ def main():
     cfg_bin = "bazel-out/%s/bin" % cfg["mnemonic"]
 
     execroot = run(["bazel", "info", "execution_root"], cwd=ws).strip().splitlines()[-1]
+    output_base = run(["bazel", "info", "output_base"], cwd=ws).strip().splitlines()[-1]
+
+    def resolve_input(p):
+        """Filesystem path of an execroot-relative input.
+
+        external/ repo files exist in the output base's external/ checkouts
+        even when the execroot has no symlink for the repo: bazel only
+        creates those symlinks for files reached through the execroot, and
+        repos whose files are consumed exclusively inside sandboxed actions
+        (the native closure reads no ICU source) never get one. Resolve
+        against the output base as the canonical fallback.
+        """
+        s = os.path.join(execroot, p)
+        if os.path.isfile(s):
+            return s
+        if p.startswith("external/"):
+            s = os.path.join(output_base, p)
+            if os.path.isfile(s):
+                return s
+        return None
 
     # 3. Collect per-source records (dedupe .o/.pic.o action pairs).
     by_source = {}
@@ -317,6 +337,34 @@ def main():
     for kind, path in include_dirs:
         rewrite_path(path, cfg_bin)  # validation: fail on unknown shapes
 
+    # 4b. Materialize generated inputs the top-level build left lazy.
+    # `bazel build` only materializes artifacts that some executed action
+    # consumes; declared outputs with no consumer in this configuration
+    # (e.g. cc_embed_data's generated .cc, whose prebuilt .o the native
+    # build links and whose .cc only the wasm build compiles) are never
+    # created, so the copy loop below would fail on a cold output base
+    # (they only exist locally as leftovers of earlier builds). Building
+    # them by output-file label materializes exactly the missing files.
+    missing = [p for p in sorted(all_inputs)
+               if p.startswith(cfg_bin + "/")
+               and not os.path.isfile(os.path.join(execroot, p))]
+    if missing:
+        labels = []
+        for p in missing:
+            rel = p[len(cfg_bin) + 1:]
+            if rel.startswith("external/"):
+                repo, rest = rel[len("external/"):].split("/", 1)
+                pkg, fname = os.path.split(rest)
+                labels.append("@%s//%s:%s" % (repo, pkg, fname))
+            else:
+                pkg, fname = os.path.split(rel)
+                labels.append("//%s:%s" % (pkg, fname))
+        sys.stdout.write("[export] bazel build %d lazy generated input(s)\n"
+                         % len(missing))
+        for p in missing:
+            sys.stdout.write("[export]   %s\n" % p)
+        run(["bazel", "build", "--config=opt"] + labels, cwd=ws)
+
     def ext(p):
         return os.path.splitext(p)[1]
 
@@ -334,8 +382,8 @@ def main():
     copied = 0
     for p in sorted(all_inputs):
         dst = os.path.join(out, rewrite_path(p, cfg_bin))
-        s = os.path.join(execroot, p)
-        if not os.path.isfile(s):
+        s = resolve_input(p)
+        if s is None:
             fail("input file missing in execroot: %s" % p)
         copy_file(s, dst)
         copied += 1
@@ -365,8 +413,8 @@ def main():
         "external/abseil-cpp+/absl/time/internal/cctz/src/time_zone_name_win.cc",
     ]
     for p in win_only:
-        s = os.path.join(execroot, p)
-        if not os.path.isfile(s):
+        s = resolve_input(p)
+        if s is None:
             fail("win-only input file missing in execroot: %s" % p)
         copy_file(s, os.path.join(out, rewrite_path(p, cfg_bin)))
         copied += 1

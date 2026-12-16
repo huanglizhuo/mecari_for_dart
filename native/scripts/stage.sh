@@ -16,6 +16,9 @@ OVERLAY="$STAGE/mecari_for_dart"
 
 # 1. Upstream tree. --delete keeps the stage in sync with the submodule;
 #    --exclude 'bazel-*' preserves Bazel convenience symlinks across runs.
+#    mkdir first: on a fresh clone build/ does not exist yet, and rsync
+#    only creates the last component of the destination path.
+mkdir -p "$STAGE"
 rsync -a --delete --exclude .git --exclude 'bazel-*' "$SRC/" "$STAGE/"
 
 # 2. Our overlay (C ABI sources + Bazel BUILD; created in T03 — missing

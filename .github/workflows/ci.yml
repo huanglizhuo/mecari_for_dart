@@ -9,12 +9,25 @@
 # (native/scripts/*.sh, tool/*.sh); this file only orchestrates runners,
 # caches, artifacts, and toolchain setup. CI-only behavior of those
 # scripts is switched with environment variables:
-#   MECARI_DOCKER_NO_NAMED_VOLUME=1 - mount build/bazel-cache (host
-#     directory) instead of the Docker named volume so actions/cache can
-#     persist the Bazel disk cache.
-#   MECARI_DOCKER_APPLY_PATCHES=1   - apply the export patches inside the
+#   MECARI_DOCKER_APPLY_PATCHES=1 - apply the export patches inside the
 #     container (on Linux runners the export is written by container
 #     root, which the unprivileged host user cannot patch).
+#
+# The Bazel cache is persisted by native/scripts/bazel_cache.sh: bazel
+# must run on the Docker named volume (its processwrapper sandbox breaks
+# on bind mounts through the macOS Docker FUSE sharing layer), so the
+# volume contents are shuttled to/from build/bazel-cache (the
+# actions/cache path) around the build.
+#
+# Debugging on a local self-hosted runner: set the repository variable
+# MECARI_SELF_HOSTED=true and the build jobs below (export, linux, android,
+# windows-build, apple, dart, and the example apple leg) run on the
+# ["self-hosted","mecari"] runner instead of GitHub-hosted images — see
+# RELEASING.md ("Debugging CI on a self-hosted runner"). windows-test and
+# the example linux leg always stay on GitHub-hosted runners. Toolchain
+# setup actions (xcode-select, setup-ndk, setup-dart, flutter-action) are
+# skipped on the self-hosted runner, which uses the machine's own Xcode
+# 27.2, NDK, Dart, and Flutter.
 #
 # Artifacts (each preserves its path below build/out so every consumer
 # can reconstruct the AGENTS.md layout by downloading into build/out with
@@ -46,9 +59,8 @@ concurrency:
 
 jobs:
   export:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'ubuntu-24.04-arm' }}
     env:
-      MECARI_DOCKER_NO_NAMED_VOLUME: "1"
       MECARI_DOCKER_APPLY_PATCHES: "1"
     steps:
       - uses: actions/checkout@v5
@@ -68,6 +80,9 @@ jobs:
             bazel-${{ steps.sub.outputs.sha }}-
             bazel-
 
+      - name: Restore Bazel cache into the Docker volume
+        run: native/scripts/bazel_cache.sh restore
+
       - name: Cache pinned build tools
         uses: actions/cache@v4
         with:
@@ -86,6 +101,10 @@ jobs:
 
       - name: Build the wasm ES module
         run: native/scripts/build_web.sh
+
+      - name: Save Bazel cache from the Docker volume
+        if: always()
+        run: native/scripts/bazel_cache.sh save
 
       - name: Download models
         run: tool/download_models.sh
@@ -112,12 +131,10 @@ jobs:
       matrix:
         include:
           - target: linux-arm64
-            runner: ubuntu-24.04-arm
+            hosted-runner: ubuntu-24.04-arm
           - target: linux-x64
-            runner: ubuntu-24.04
-    runs-on: ${{ matrix.runner }}
-    env:
-      MECARI_DOCKER_NO_NAMED_VOLUME: "1"
+            hosted-runner: ubuntu-24.04
+    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || matrix.hosted-runner }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -156,7 +173,7 @@ jobs:
 
   android:
     needs: export
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -168,7 +185,10 @@ jobs:
           name: export
           path: build/export
 
+      # The self-hosted macOS runner uses the machine's NDK at
+      # ~/Library/Android/sdk/ndk/28.2.13676358 (build_android.sh's default).
       - name: Set up NDK 28.2
+        if: runner.environment != 'self-hosted'
         uses: nttld/setup-ndk@v1
         id: ndk
         with:
@@ -179,7 +199,7 @@ jobs:
           native/scripts/build_android.sh android-arm64
           native/scripts/build_android.sh android-x64
         env:
-          NDK: ${{ steps.ndk.outputs.ndk-path }}
+          NDK: ${{ runner.environment != 'self-hosted' && steps.ndk.outputs.ndk-path || '' }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -190,7 +210,7 @@ jobs:
   windows-build:
     # Cross-compiled with llvm-mingw on Linux (native/scripts/build_windows.sh).
     needs: export
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -277,14 +297,16 @@ jobs:
     # The xcode-27 image (macOS 27.0.1 arm64) ships Xcode 27.2/27.1/27.0
     # plus CMake and Ninja; Xcode >= 27 provides libc++ 22 (AGENTS.md).
     # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
+    # The self-hosted macOS runner already runs Xcode 27.2 by default.
     needs: export
-    runs-on: xcode-27
+    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'xcode-27' }}
     steps:
       - uses: actions/checkout@v5
         with:
           submodules: recursive
 
       - name: Select Xcode 27.2
+        if: runner.environment != 'self-hosted'
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
           xcodebuild -version
@@ -325,8 +347,9 @@ jobs:
     # Package-level checks on the same image as the apple job: analyzer,
     # VM tests against the prebuilt macos-arm64 dylib, and the Chrome web
     # tests (dart2js + dart2wasm) against the wasm artifact.
+    # The self-hosted macOS runner uses the Dart on PATH.
     needs: [apple, export]
-    runs-on: xcode-27
+    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'xcode-27' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -354,6 +377,7 @@ jobs:
           restore-keys: models-${{ runner.os }}-
 
       - uses: dart-lang/setup-dart@v1
+        if: runner.environment != 'self-hosted'
         with:
           dart-sdk-version: 3.13.7
 
@@ -376,12 +400,20 @@ jobs:
     # on the Apple image, linux build on ubuntu-24.04 (T19 added the linux
     # platform). All builds use the hook's local_build_dir (../build/out),
     # i.e. exactly the artifacts produced by the jobs above.
+    # In self-hosted mode only the apple leg moves to the local runner
+    # (it uses the machine's Flutter); the linux leg always runs hosted.
     needs: [apple, android, export]
     strategy:
       fail-fast: false
       matrix:
-        os: [xcode-27, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
+        include:
+          - leg: apple
+            hosted-runner: xcode-27
+            self-hosted-leg: true
+          - leg: linux
+            hosted-runner: ubuntu-24.04
+            self-hosted-leg: false
+    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && matrix.self-hosted-leg && fromJSON('["self-hosted","mecari"]') || matrix.hosted-runner }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -419,12 +451,14 @@ jobs:
           path: build/out
           merge-multiple: true
 
+      # The self-hosted macOS runner uses the Flutter on PATH (3.47.8).
       - uses: subosito/flutter-action@v2
+        if: runner.environment != 'self-hosted'
         with:
           flutter-version: 3.47.8
 
       - name: Select Xcode 27.2
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && runner.environment != 'self-hosted'
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
           xcodebuild -version

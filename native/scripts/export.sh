@@ -9,9 +9,11 @@
 # Idempotent and deterministic: same inputs -> identical build/export.
 #
 # Environment switches (CI, see .github/workflows/ci.yml):
-#   MECARI_DOCKER_NO_NAMED_VOLUME=1  mount build/bazel-cache (host dir)
-#     instead of the named volume so actions/cache can persist the cache.
-#   MECARI_DOCKER_APPLY_PATCHES=1    run apply_export_patches.sh inside the
+#   MECARI_BAZEL_CACHE_VOLUME  override the Docker cache volume name
+#     (bazel must run on the volume: its processwrapper sandbox breaks on
+#     macOS Docker bind mounts through the FUSE sharing layer; CI persists
+#     the volume via native/scripts/bazel_cache.sh instead).
+#   MECARI_DOCKER_APPLY_PATCHES=1  run apply_export_patches.sh inside the
 #     container: on Linux CI runners the export is written by container
 #     root, and the unprivileged host user cannot patch those files.
 
@@ -19,14 +21,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 IMAGE="mecari-for-dart-bazel:local"
-CACHE_VOL="mecari-for-dart-bazel-cache"
+CACHE_VOL="${MECARI_BAZEL_CACHE_VOLUME:-mecari-for-dart-bazel-cache}"
 STAGE_DIR="/work/build/stage/mecari"
-
-CACHE_MOUNT=(-v "$CACHE_VOL:/root/.cache/bazel")
-if [ "${MECARI_DOCKER_NO_NAMED_VOLUME:-0}" = "1" ]; then
-  mkdir -p "$ROOT/build/bazel-cache"
-  CACHE_MOUNT=(-v "$ROOT/build/bazel-cache:/root/.cache/bazel")
-fi
 
 "$ROOT/native/scripts/fetch_tools.sh"
 "$ROOT/native/scripts/stage.sh"
@@ -37,7 +33,7 @@ fi
 
 docker run --rm \
   -v "$ROOT:/work" \
-  "${CACHE_MOUNT[@]}" \
+  -v "$CACHE_VOL:/root/.cache/bazel" \
   -w "$STAGE_DIR" \
   -e USE_BAZEL_VERSION=9.x \
   -e PYTHONDONTWRITEBYTECODE=1 \

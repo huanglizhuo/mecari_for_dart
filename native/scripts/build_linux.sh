@@ -24,17 +24,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 IMAGE_ARM64="mecari-for-dart-bazel:local"
 IMAGE_AMD64="mecari-for-dart-bazel:local-amd64"
-CACHE_VOL="mecari-for-dart-bazel-cache"
-
-# MECARI_DOCKER_NO_NAMED_VOLUME=1 mounts build/bazel-cache (host directory)
-# instead of the named volume, so CI can persist the cache (see bazel.sh).
-# The CMake build itself does not use bazel, but the mount is kept identical
-# to the other container runs for uniformity.
-CACHE_MOUNT=(-v "$CACHE_VOL:/root/.cache/bazel")
-if [ "${MECARI_DOCKER_NO_NAMED_VOLUME:-0}" = "1" ]; then
-  mkdir -p "$ROOT/build/bazel-cache"
-  CACHE_MOUNT=(-v "$ROOT/build/bazel-cache:/root/.cache/bazel")
-fi
+# MECARI_BAZEL_CACHE_VOLUME overrides the cache volume name (see bazel.sh;
+# the CMake build itself does not use bazel, the mount only keeps the
+# container environment uniform with the other scripts).
+CACHE_VOL="${MECARI_BAZEL_CACHE_VOLUME:-mecari-for-dart-bazel-cache}"
 
 usage() {
   echo "usage: $0 [linux-arm64 | linux-x64]   (no argument: both)" >&2
@@ -84,7 +77,7 @@ for TARGET in "${TARGETS[@]}"; do
   docker run --rm \
     --platform "$PLATFORM" \
     -v "$ROOT:/work" \
-    "${CACHE_MOUNT[@]}" \
+    -v "$CACHE_VOL:/root/.cache/bazel" \
     -w /work \
     -e USE_BAZEL_VERSION=9.x \
     -e MECARI_TOOLS_ARCH="$TOOLS_ARCH" \
