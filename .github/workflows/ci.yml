@@ -862,10 +862,10 @@ jobs:
 
       - uses: ./.github/actions/toolchain-env
 
-      # flutter build macos (arm64 host) and flutter build ios --simulator
-      # resolve macos-arm64 and ios-sim-arm64 through the build hook; the
-      # `apple` artifact (one artifact, all five targets) is the fallback
-      # for either.
+      # flutter build macos (release) is universal, and flutter build ios
+      # --simulator may be too: the build hook resolves both architectures,
+      # so restore all four macOS/simulator products. The `apple` artifact
+      # (one artifact, all five targets) is the fallback for each.
       - uses: ./.github/actions/native-products
         with:
           target: macos-arm64
@@ -874,7 +874,19 @@ jobs:
 
       - uses: ./.github/actions/native-products
         with:
+          target: macos-x64
+          artifact: apple
+          native-key: ${{ needs.plan.outputs.native_key }}
+
+      - uses: ./.github/actions/native-products
+        with:
           target: ios-sim-arm64
+          artifact: apple
+          native-key: ${{ needs.plan.outputs.native_key }}
+
+      - uses: ./.github/actions/native-products
+        with:
+          target: ios-sim-x64
           artifact: apple
           native-key: ${{ needs.plan.outputs.native_key }}
 
