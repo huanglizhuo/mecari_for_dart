@@ -79,9 +79,14 @@ jobs:
         run: |
           set -euo pipefail
           # android is two artifacts since T23 split the android job
-          # into one job per ABI.
+          # into one job per ABI. Each artifact is a whole build/out (the
+          # linux/android legs also carry the restored web products), so
+          # download them apart and merge: gh run download refuses to
+          # overwrite an existing file.
+          mkdir -p build/out
           for artifact in apple android-arm64 android-x64 linux-arm64 linux-x64 windows-x64 web; do
-            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir build/out
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir "build/dl/$artifact"
+            cp -R "build/dl/$artifact/." build/out/
           done
 
       - name: Package release assets
