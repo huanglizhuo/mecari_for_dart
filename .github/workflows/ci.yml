@@ -309,7 +309,9 @@ jobs:
 
       - name: Dart tests
         run: |
-          dart pub get
+          # --no-example: pub also resolves ./example (a Flutter package)
+          # by default, which fails without the Flutter SDK.
+          dart pub get --no-example
           dart test
 
   apple:
@@ -416,7 +418,9 @@ jobs:
 
       - name: dart analyze --fatal-infos
         run: |
-          dart pub get
+          # --no-example: pub also resolves ./example (a Flutter package)
+          # by default, which fails without the Flutter SDK.
+          dart pub get --no-example
           dart analyze --fatal-infos
 
       - name: dart test
