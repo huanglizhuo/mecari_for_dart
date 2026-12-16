@@ -64,7 +64,8 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`, which:
 
 - validates that the tag (without `v`) equals both the `pubspec.yaml`
   version and the `packageVersion` constant,
-- runs the full build via `ci.yml` (`workflow_call`),
+- runs the full build via `ci.yml` (`workflow_call` with `full: true`,
+  so every native target is rebuilt and handed over as artifacts),
 - packages the 12 assets with `tool/package_release.sh build/release`
   (failing if any target is missing) and writes `SHA256SUMS`,
 - creates a **draft** release titled `v<version>` with the CHANGELOG
@@ -116,11 +117,13 @@ reach — this is T21's post-publish verification script/report.
 
 When a CI job fails only on GitHub's runners, it can be debugged on the
 local Mac: the repository variable `MECARI_SELF_HOSTED` switches the build
-jobs (`export`, `linux`, `android`, `windows-build`, `apple`, `dart`, and
-the `example` apple leg) to a self-hosted runner labeled
+jobs (`export`, `linux`, `android`, `windows-build`, `apple`, and
+`example-apple`) to a self-hosted runner labeled
 `self-hosted, mecari` (macOS arm64, Xcode 27.2, Docker Desktop, NDK, Dart,
-and Flutter on PATH). `windows-test`, the `example` linux leg, and the
-release workflow's own jobs always stay on GitHub-hosted runners.
+and Flutter on PATH). `windows-test`, `example-linux`, `example-android`,
+the `dart` job (ubuntu since T23; its macOS dart test runs inside the
+`apple` job), `pages`, and the release workflow's own jobs always stay on
+GitHub-hosted runners.
 
 ```bash
 gh variable set MECARI_SELF_HOSTED --body true   # switch on
@@ -137,7 +140,9 @@ Notes:
   used; the Bazel cache steps are skipped too — the Docker named volume
   `mecari-for-dart-bazel-cache` is persistent on that machine, so there is
   nothing to shuttle (and it may carry read-only testlogs from local
-  `bazel test` runs that a save would refuse to copy).
+  `bazel test` runs that a save would refuse to copy). The ccache install
+  steps still run (they `brew install ccache` if it is missing — the
+  builds pass `MECARI_CCACHE=1` since T23).
 - The runner executes at most one job at a time, and it shares that volume
   with local development — avoid running local Bazel builds while a runner
   job is building.

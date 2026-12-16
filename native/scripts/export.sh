@@ -27,8 +27,17 @@ STAGE_DIR="/work/build/stage/mecari"
 "$ROOT/native/scripts/fetch_tools.sh"
 "$ROOT/native/scripts/stage.sh"
 
+# T23: the upstream image pin lives in native/toolchains.env; pass it to
+# the image build when present (the Dockerfile ARG has the same fallback).
+if [ -f "$ROOT/native/toolchains.env" ]; then . "$ROOT/native/toolchains.env"; fi
+image_build_arg=""
+if [ -n "${MECARI_UPSTREAM_IMAGE:-}" ]; then
+  image_build_arg="--build-arg MECARI_UPSTREAM_IMAGE=$MECARI_UPSTREAM_IMAGE"
+fi
+
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  docker build -t "$IMAGE" "$ROOT/native/docker"
+  # shellcheck disable=SC2086 # image_build_arg is deliberately word-split
+  docker build $image_build_arg -t "$IMAGE" "$ROOT/native/docker"
 fi
 
 docker run --rm \
@@ -38,7 +47,7 @@ docker run --rm \
   -e USE_BAZEL_VERSION=9.x \
   -e PYTHONDONTWRITEBYTECODE=1 \
   "$IMAGE" \
-  /work/.cache/tools/cpython-3.12.8-aarch64/bin/python3 \
+  "/work/.cache/tools/cpython-${MECARI_PYTHON_VERSION:-3.12.8}-aarch64/bin/python3" \
   /work/native/scripts/export_sources.py \
   --workspace "$STAGE_DIR" \
   --out /work/build/export \

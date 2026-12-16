@@ -1,0 +1,31 @@
+# T23: save build/out/<target> as the per-target native product cache
+# entry (exact key native-<target>-<native_key>, cross-OS archive).
+# Skips PR and workflow_call runs — PR caches are unreadable from main,
+# tag caches from everywhere else, both would only waste quota.
+# `save` carries the caller-side gate (e.g. the matrix skip gate).
+
+name: save native products
+description: >-
+  Save build/out/<target> as the native-<target>-<native_key> cache
+  entry on runs that are neither PRs nor workflow_calls.
+
+inputs:
+  target:
+    description: The build/out target to save.
+    required: true
+  native-key:
+    description: plan.outputs.native_key.
+    required: true
+  save:
+    description: "Caller-side gate; 'false' skips the save."
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - if: ${{ inputs.save != 'false' && github.event_name != 'pull_request' && github.event_name != 'workflow_call' }}
+      uses: actions/cache/save@v4
+      with:
+        path: build/out/${{ inputs.target }}
+        key: native-${{ inputs.target }}-${{ inputs.native-key }}
+        enableCrossOsArchive: true

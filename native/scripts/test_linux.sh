@@ -55,8 +55,17 @@ fi
 
 "$ROOT/native/scripts/fetch_tools.sh" "$TOOLS_ARCH"
 
+# T23: the upstream image pin lives in native/toolchains.env; pass it to
+# the image build when present (the Dockerfile ARG has the same fallback).
+if [ -f "$ROOT/native/toolchains.env" ]; then . "$ROOT/native/toolchains.env"; fi
+image_build_arg=""
+if [ -n "${MECARI_UPSTREAM_IMAGE:-}" ]; then
+  image_build_arg="--build-arg MECARI_UPSTREAM_IMAGE=$MECARI_UPSTREAM_IMAGE"
+fi
+
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  docker build --platform "$PLATFORM" -t "$IMAGE" "$ROOT/native/docker"
+  # shellcheck disable=SC2086 # image_build_arg is deliberately word-split
+  docker build --platform "$PLATFORM" $image_build_arg -t "$IMAGE" "$ROOT/native/docker"
 fi
 
 TEST_ARGS=""
@@ -82,7 +91,10 @@ docker run --rm \
       exit 1
     fi
     "$smoke" /work/.cache/models
-    export PATH=/work/.cache/tools/dart-sdk-3.13.7-linux-$MECARI_SDK_ARCH/bin:$PATH
+    # T23: the Dart SDK path follows native/toolchains.env (mounted at
+    # /work) so the version pin lives in one place.
+    if [ -f /work/native/toolchains.env ]; then . /work/native/toolchains.env; fi
+    export PATH="/work/.cache/tools/dart-sdk-${MECARI_DART_SDK:-3.13.7}-linux-$MECARI_SDK_ARCH/bin:$PATH"
     # Copy the package subset (the /work mount is read-only, so the host
     # .dart_tool/ and pubspec.lock are never touched; the pub cache lives
     # in the container at /root/.pub-cache). tool/ holds libraries that

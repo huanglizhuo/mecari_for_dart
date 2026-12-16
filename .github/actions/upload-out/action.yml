@@ -1,0 +1,23 @@
+# T23: actions/upload-artifact@v4 with the T23 retention policy —
+# 7 days for CI runs (consumers read them within the run), the 90-day
+# default for release workflow_call runs.
+
+name: upload artifact
+description: "upload-artifact with T23 retention (7 days, 90 for workflow_call)."
+
+inputs:
+  name:
+    description: Artifact name.
+    required: true
+  path:
+    description: Artifact path (same semantics as upload-artifact's path).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        retention-days: ${{ github.event_name == 'workflow_call' && 90 || 7 }}

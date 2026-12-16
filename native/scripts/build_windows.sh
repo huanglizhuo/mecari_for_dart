@@ -13,14 +13,15 @@
 #
 # Usage: native/scripts/build_windows.sh
 # Env overrides:
-#   MECARI_BUILD_JOBS ninja parallelism (default: 8)
+#   MECARI_BUILD_JOBS ninja parallelism (default: the machine's core count)
+#   MECARI_CCACHE=1   compile through ccache (CCACHE_DIR=.cache/ccache/
+#                     windows-x64; unset = exactly the old behavior)
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TRIPLE="x86_64-w64-mingw32"
 TARGET="windows-x64"
-JOBS="${MECARI_BUILD_JOBS:-8}"
 EXPORT="$ROOT/build/export"
 
 if [ ! -f "$EXPORT/CMakeLists.txt" ]; then
@@ -77,6 +78,34 @@ SHARED_LF="-static -Wl,--exclude-all-symbols -Wl,--allow-multiple-definition -Wl
 # (used by mecari_smoke.c) to libwinpthread's clock_gettime64.
 EXE_LF="-static -lwinpthread -Wl,--gc-sections"
 
+# Default parallelism: the machine's core count (nproc on the Linux CI
+# runners, sysctl on macOS hosts).
+if command -v nproc >/dev/null 2>&1; then
+  DEFAULT_JOBS="$(nproc)"
+else
+  DEFAULT_JOBS="$(sysctl -n hw.ncpu)"
+fi
+JOBS="${MECARI_BUILD_JOBS:-$DEFAULT_JOBS}"
+
+# T23: ccache launcher (see build_apple.sh for the env settings rationale;
+# CCACHE_COMPILERCHECK=content also survives the .cache/toolchains path).
+CCACHE_ARGS=""
+if [ "${MECARI_CCACHE:-0}" = "1" ]; then
+  command -v ccache >/dev/null 2>&1 || {
+    echo "build_windows.sh: MECARI_CCACHE=1 but ccache is not on PATH" >&2
+    exit 1
+  }
+  export CCACHE_DIR="$ROOT/.cache/ccache/$TARGET"
+  export CCACHE_BASEDIR="$ROOT"
+  export CCACHE_NOHASHDIR=true
+  export CCACHE_COMPILERCHECK=content
+  export CCACHE_MAXSIZE=400M
+  CCACHE_ARGS="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+  echo "--- ccache stats (before) ---"
+  ccache -s
+fi
+
+# shellcheck disable=SC2086 # CCACHE_ARGS is deliberately word-split
 cmake -S "$EXPORT" -B "$BUILD_DIR" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_SYSTEM_NAME=Windows \
@@ -88,7 +117,8 @@ cmake -S "$EXPORT" -B "$BUILD_DIR" -G Ninja \
   -DCMAKE_C_FLAGS="$FUNC_SECTIONS" \
   -DCMAKE_CXX_FLAGS="$FUNC_SECTIONS" \
   -DCMAKE_SHARED_LINKER_FLAGS="$SHARED_LF" \
-  -DCMAKE_EXE_LINKER_FLAGS="$EXE_LF"
+  -DCMAKE_EXE_LINKER_FLAGS="$EXE_LF" \
+  $CCACHE_ARGS
 
 cmake --build "$BUILD_DIR" --parallel "$JOBS"
 
@@ -97,6 +127,11 @@ cp "$BUILD_DIR/libmecari_for_dart.dll" "$OUT_DIR/libmecari_for_dart.dll"
 # Plain llvm-strip (= --strip-all): on COFF, --strip-unneeded leaves the
 # dead symbol/string bytes in the file (~2.5 MB here); --strip-all truncates.
 "$TC_BIN/llvm-strip" "$OUT_DIR/libmecari_for_dart.dll"
+
+if [ "${MECARI_CCACHE:-0}" = "1" ]; then
+  echo "--- ccache stats (after) ---"
+  ccache -s
+fi
 
 echo "build_windows.sh: $OUT_DIR/libmecari_for_dart.dll"
 echo "build_windows.sh: $BUILD_DIR/mecari_smoke.exe (linked against the DLL)"

@@ -16,7 +16,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TOOLCHAINS="$ROOT/.cache/toolchains"
 DL="$TOOLCHAINS/dl"
 
-VERSION="20261202"
+# T23: the release pin lives in native/toolchains.env (the old value stays
+# as the fallback so the script works without the file).
+if [ -f "$ROOT/native/toolchains.env" ]; then . "$ROOT/native/toolchains.env"; fi
+VERSION="${MECARI_LLVM_MINGW_VERSION:-20261202}"
 BASE_URL="https://github.com/mstorsjo/llvm-mingw/releases/download/$VERSION"
 
 # package|sha256

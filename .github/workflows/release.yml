@@ -1,10 +1,13 @@
 # T14: draft GitHub Release with the prebuilt assets.
 #
 # Triggered by pushing a v* tag. The build jobs are reused from ci.yml via
-# workflow_call (no duplicated logic); this workflow only validates the tag,
-# gathers the artifacts into the build/out layout, packages them with
-# tool/package_release.sh, and creates a draft release. Publishing to pub
-# happens manually afterwards (see RELEASING.md).
+# workflow_call (no duplicated logic; T23 passes full: true so every
+# native target is rebuilt — tag runs also skip the product-cache saves,
+# their caches would be unreadable from main); this workflow only
+# validates the tag, gathers the artifacts into the build/out layout,
+# packages them with tool/package_release.sh, and creates a draft
+# release. Publishing to pub happens manually afterwards (see
+# RELEASING.md).
 
 name: release
 
@@ -56,6 +59,10 @@ jobs:
       pages: write
       id-token: write
     uses: ./.github/workflows/ci.yml
+    with:
+      # T23: release builds rebuild every native target (no product-cache
+      # shortcut); artifacts are what release.yml packages below.
+      full: true
 
   release:
     needs: build
@@ -71,7 +78,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for artifact in apple android linux-arm64 linux-x64 windows-x64 web; do
+          # android is two artifacts since T23 split the android job
+          # into one job per ABI.
+          for artifact in apple android-arm64 android-x64 linux-arm64 linux-x64 windows-x64 web; do
             gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir build/out
           done
 

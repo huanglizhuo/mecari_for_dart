@@ -1,0 +1,91 @@
+# T23: fetch the prebuilt native products into build/out (and optionally
+# build/export + build/out/web) for the jobs that consume them.
+#
+# One target per call (composite actions cannot loop action steps):
+# jobs needing several targets call this once per target.
+#
+#   1. Restore the per-target product cache entry
+#      (native-<target>-<native_key>, saved by the build job that ran —
+#      in this same run, or by a previous non-PR run; exact key only).
+#   2. On a miss, fall back to this run's artifact of the same name —
+#      always present because the build job only skips when the cache
+#      HIT. PR and tag runs cannot write the product caches, so the
+#      artifact is the only path there.
+#
+# web/tree additionally restore the export cache entry
+# (export-<export_key>: build/export + build/out/web): web consumers
+# (dart, example-linux, pages) fall back to the `web` artifact, the
+# build jobs (tree) to the `export` artifact.
+#
+# `artifact` overrides the fallback artifact name (example-apple passes
+# `apple`: one artifact carries all five Apple targets).
+#
+# windows-test does not use this action: its cache entry additionally
+# carries build/cmake-windows-x64/mecari_smoke.exe, so it restores and
+# downloads inline.
+
+name: native products
+description: >-
+  Restore the prebuilt native products for one target (plus optionally
+  the web/export products) from the product caches, falling back to this
+  run's artifacts on a cache miss.
+
+inputs:
+  target:
+    description: "One build/out target (e.g. linux-x64); empty for web/export only."
+    default: ''
+  artifact:
+    description: "Fallback artifact name (default: the target name)."
+    default: ''
+  native-key:
+    description: "plan.outputs.native_key (required with target)."
+    default: ''
+  web:
+    description: "Fetch build/out/web from the export cache (fallback: web artifact)."
+    default: false
+  tree:
+    description: "Fetch build/export from the export cache (fallback: export artifact)."
+    default: false
+  export-key:
+    description: "plan.outputs.export_key (required with web/tree)."
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - id: target_cache
+      if: ${{ inputs.target != '' }}
+      uses: actions/cache/restore@v4
+      with:
+        path: build/out/${{ inputs.target }}
+        key: native-${{ inputs.target }}-${{ inputs.native-key }}
+        enableCrossOsArchive: true
+    - name: Download ${{ inputs.artifact || inputs.target }} artifact
+      if: ${{ inputs.target != '' && steps.target_cache.outputs.cache-hit != 'true' }}
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ inputs.artifact || inputs.target }}
+        path: build/out
+        merge-multiple: true
+    - id: export_cache
+      if: ${{ inputs.web == 'true' || inputs.tree == 'true' }}
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          build/export
+          build/out/web
+        key: export-${{ inputs.export-key }}
+        enableCrossOsArchive: true
+    - name: Download web artifact
+      if: ${{ inputs.web == 'true' && steps.export_cache.outputs.cache-hit != 'true' }}
+      uses: actions/download-artifact@v4
+      with:
+        name: web
+        path: build/out
+        merge-multiple: true
+    - name: Download export artifact
+      if: ${{ inputs.tree == 'true' && steps.export_cache.outputs.cache-hit != 'true' }}
+      uses: actions/download-artifact@v4
+      with:
+        name: export
+        path: build/export

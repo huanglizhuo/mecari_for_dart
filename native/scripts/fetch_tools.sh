@@ -24,19 +24,29 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TOOLS="$ROOT/.cache/tools"
 DL="$TOOLS/dl"
 
+# T23: the version pins live in native/toolchains.env (the old values stay
+# as the fallbacks so the script works without the file). The sha256 column
+# below is pinned per (name, version, arch): bumping a version here without
+# updating its sha256 fails the shasum check, loudly.
+if [ -f "$ROOT/native/toolchains.env" ]; then . "$ROOT/native/toolchains.env"; fi
+CMAKE_V="${MECARI_CMAKE_VERSION:-3.31.6}"
+NINJA_V="${MECARI_NINJA_VERSION:-1.12.1}"
+PYTHON_V="${MECARI_PYTHON_VERSION:-3.12.8}"
+DARTSDK_V="${MECARI_DART_SDK:-3.13.7}"
+
 # name|version|url|sha256|top-level dir of the archive|arch
 # sha256 sources: cmake = cmake-<v>-SHA-256.txt published in the GitHub
 # release; dartsdk = .../sdk/<file>.sha256sum published next to the archive;
 # ninja and python-build-standalone publish no checksums -> values computed
 # from the downloaded artifacts and pinned here.
 ENTRIES=(
-  "cmake|3.31.6|https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-aarch64.tar.gz|b4cc788d63112b2749b40627e719eb5d3b8ed8f00c36d77189f4019cfe64bc9e|cmake-3.31.6-linux-aarch64|aarch64"
-  "ninja|1.12.1|https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux-aarch64.zip|5c25c6570b0155e95fce5918cb95f1ad9870df5768653afe128db822301a05a1|ninja-1.12.1-linux-aarch64|aarch64"
-  "python|3.12.8|https://github.com/astral-sh/python-build-standalone/releases/download/20250115/cpython-3.12.8+20250115-aarch64-unknown-linux-gnu-install_only.tar.gz|2e08c1d4de239290b9fc3bef90f121349819b473149083470d16081dd293050c|cpython-3.12.8-aarch64|aarch64"
-  "dartsdk|3.13.7|https://storage.googleapis.com/dart-archive/channels/stable/release/3.13.7/sdk/dartsdk-linux-arm64-release.zip|887cbb763bc4a1d6f3d7c34a6ea08f0f05211807abf98c06d6e4263907ccac1a|dart-sdk-3.13.7-linux-arm64|aarch64"
-  "cmake|3.31.6|https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz|5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf|cmake-3.31.6-linux-x86_64|x86_64"
-  "ninja|1.12.1|https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip|6f98805688d19672bd699fbbfa2c2cf0fc054ac3df1f0e6a47664d963d530255|ninja-1.12.1-linux-x86_64|x86_64"
-  "dartsdk|3.13.7|https://storage.googleapis.com/dart-archive/channels/stable/release/3.13.7/sdk/dartsdk-linux-x64-release.zip|eb99aed266efbcb615c6ae21c12f52cfe935b9f208bccc5fea7f64c21e867229|dart-sdk-3.13.7-linux-x64|x86_64"
+  "cmake|$CMAKE_V|https://github.com/Kitware/CMake/releases/download/v$CMAKE_V/cmake-$CMAKE_V-linux-aarch64.tar.gz|b4cc788d63112b2749b40627e719eb5d3b8ed8f00c36d77189f4019cfe64bc9e|cmake-$CMAKE_V-linux-aarch64|aarch64"
+  "ninja|$NINJA_V|https://github.com/ninja-build/ninja/releases/download/v$NINJA_V/ninja-linux-aarch64.zip|5c25c6570b0155e95fce5918cb95f1ad9870df5768653afe128db822301a05a1|ninja-$NINJA_V-linux-aarch64|aarch64"
+  "python|$PYTHON_V|https://github.com/astral-sh/python-build-standalone/releases/download/20250115/cpython-$PYTHON_V+20250115-aarch64-unknown-linux-gnu-install_only.tar.gz|2e08c1d4de239290b9fc3bef90f121349819b473149083470d16081dd293050c|cpython-$PYTHON_V-aarch64|aarch64"
+  "dartsdk|$DARTSDK_V|https://storage.googleapis.com/dart-archive/channels/stable/release/$DARTSDK_V/sdk/dartsdk-linux-arm64-release.zip|887cbb763bc4a1d6f3d7c34a6ea08f0f05211807abf98c06d6e4263907ccac1a|dart-sdk-$DARTSDK_V-linux-arm64|aarch64"
+  "cmake|$CMAKE_V|https://github.com/Kitware/CMake/releases/download/v$CMAKE_V/cmake-$CMAKE_V-linux-x86_64.tar.gz|5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf|cmake-$CMAKE_V-linux-x86_64|x86_64"
+  "ninja|$NINJA_V|https://github.com/ninja-build/ninja/releases/download/v$NINJA_V/ninja-linux.zip|6f98805688d19672bd699fbbfa2c2cf0fc054ac3df1f0e6a47664d963d530255|ninja-$NINJA_V-linux-x86_64|x86_64"
+  "dartsdk|$DARTSDK_V|https://storage.googleapis.com/dart-archive/channels/stable/release/$DARTSDK_V/sdk/dartsdk-linux-x64-release.zip|eb99aed266efbcb615c6ae21c12f52cfe935b9f208bccc5fea7f64c21e867229|dart-sdk-$DARTSDK_V-linux-x64|x86_64"
 )
 
 ARCH="${1:-}"

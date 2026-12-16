@@ -1,0 +1,33 @@
+# T23: ensure .cache/models is populated — actions/cache on
+# tool/download_models.sh's hash (restore-keys prefix), then the
+# idempotent download script itself (verifies sha256s; no-op when the
+# cache hit already filled the directory).
+#
+# cache: 'false' skips the cache step (self-hosted runners with a
+# persistent local .cache/models — the download script no-ops there).
+# The key's hashFiles part is passed in by the caller: inside a
+# composite action hashFiles() resolves relative to the action's own
+# directory, not the workspace.
+
+name: mecari models
+description: Cache .cache/models and run tool/download_models.sh.
+
+inputs:
+  cache:
+    description: "'false' skips the cache step (self-hosted runners)."
+    default: 'true'
+  key-hash:
+    description: hashFiles('tool/download_models.sh') from the caller.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - if: ${{ inputs.cache != 'false' }}
+      uses: actions/cache@v4
+      with:
+        path: .cache/models
+        key: models-${{ runner.os }}-${{ runner.arch }}-${{ inputs.key-hash }}
+        restore-keys: models-${{ runner.os }}-${{ runner.arch }}-
+    - shell: bash
+      run: tool/download_models.sh

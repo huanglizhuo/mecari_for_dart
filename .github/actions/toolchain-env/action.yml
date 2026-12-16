@@ -1,0 +1,15 @@
+# T23: export the pinned toolchain versions from native/toolchains.env
+# to $GITHUB_ENV, so later steps can use them in `with:` inputs
+# (sdk: ${{ env.MECARI_DART_SDK }}, ndk-version: ${{ env.MECARI_NDK_ALIAS }},
+# xcode-select -s /Applications/Xcode_${MECARI_XCODE_VERSION}.app, ...).
+# The MECARI_* variables are the single pinning source; native/scripts/*
+# source the same file directly.
+
+name: toolchain env
+description: Export native/toolchains.env to $GITHUB_ENV.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: grep -E '^[A-Za-z_][A-Za-z0-9_]*=' native/toolchains.env >> "$GITHUB_ENV"

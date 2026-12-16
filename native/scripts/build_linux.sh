@@ -18,6 +18,10 @@
 # symlink under build/stage/mecari/build/ makes
 #   native/scripts/bazel_sh.sh 'build/cmake-<target>/mecari_smoke ...'
 # (whose cwd is the staged tree) resolve to the same directory.
+#
+# Env switch (T23): MECARI_CCACHE=1 compiles through ccache inside the
+# container (CCACHE_DIR=.cache/ccache/<target> on the repo mount; unset =
+# exactly the old behavior).
 
 set -euo pipefail
 
@@ -70,10 +74,29 @@ for TARGET in "${TARGETS[@]}"; do
 
   "$ROOT/native/scripts/fetch_tools.sh" "$TOOLS_ARCH"
 
-  if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-    docker build --platform "$PLATFORM" -t "$IMAGE" "$ROOT/native/docker"
+  # T23: the upstream image pin lives in native/toolchains.env; pass it to
+  # the image build when present (the Dockerfile ARG has the same fallback).
+  if [ -f "$ROOT/native/toolchains.env" ]; then . "$ROOT/native/toolchains.env"; fi
+  image_build_arg=""
+  if [ -n "${MECARI_UPSTREAM_IMAGE:-}" ]; then
+    image_build_arg="--build-arg MECARI_UPSTREAM_IMAGE=$MECARI_UPSTREAM_IMAGE"
   fi
 
+  if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    # shellcheck disable=SC2086 # image_build_arg is deliberately word-split
+    docker build --platform "$PLATFORM" $image_build_arg -t "$IMAGE" "$ROOT/native/docker"
+  fi
+
+  # T23: MECARI_CCACHE=1 routes the container compiles through ccache
+  # (installed in the image). CCACHE_BASEDIR=/work keeps the hashes
+  # path-independent, so CI and local builds share the cache; the repo
+  # mount already carries .cache/ccache/<target> into the container.
+  ccache_env=""
+  if [ "${MECARI_CCACHE:-0}" = "1" ]; then
+    ccache_env="-e MECARI_CCACHE=1 -e CCACHE_DIR=/work/.cache/ccache/$TARGET -e CCACHE_BASEDIR=/work -e CCACHE_NOHASHDIR=true -e CCACHE_COMPILERCHECK=content -e CCACHE_MAXSIZE=400M"
+  fi
+
+  # shellcheck disable=SC2086 # ccache_env is deliberately word-split
   docker run --rm \
     --platform "$PLATFORM" \
     -v "$ROOT:/work" \
@@ -83,10 +106,14 @@ for TARGET in "${TARGETS[@]}"; do
     -e MECARI_TOOLS_ARCH="$TOOLS_ARCH" \
     -e MECARI_TRIPLE="$TRIPLE" \
     -e MECARI_TARGET="$TARGET" \
+    $ccache_env \
     "$IMAGE" \
     bash -c '
       set -euo pipefail
-      export PATH=/work/.cache/tools/cmake-3.31.6-linux-$MECARI_TOOLS_ARCH/bin:/work/.cache/tools/ninja-1.12.1-linux-$MECARI_TOOLS_ARCH:$PATH
+      # T23: cmake/ninja paths follow native/toolchains.env (mounted at
+      # /work) so the version pin lives in one place.
+      if [ -f /work/native/toolchains.env ]; then . /work/native/toolchains.env; fi
+      export PATH="/work/.cache/tools/cmake-${MECARI_CMAKE_VERSION:-3.31.6}-linux-$MECARI_TOOLS_ARCH/bin:/work/.cache/tools/ninja-${MECARI_NINJA_VERSION:-1.12.1}-linux-$MECARI_TOOLS_ARCH:$PATH"
       T=/opt/llvm/lib/$MECARI_TRIPLE
       # Per-function/-data sections (the exported flags carry none) so that
       # lld --gc-sections can drop unreferenced code, same dead-code policy
@@ -107,6 +134,14 @@ for TARGET in "${TARGETS[@]}"; do
       # unaffected.
       CF="$SF -nostdinc++ -isystem/opt/llvm/include/c++/v1 -isystem/opt/llvm/include/$MECARI_TRIPLE/c++/v1"
       LF="-fuse-ld=lld -stdlib=libc++ -static-libstdc++ --rtlib=compiler-rt --unwindlib=none -Wl,--gc-sections -Wl,--icf=all -L$T $T/libc++abi.a $T/libunwind.a"
+      # T23: ccache launcher (see the ccache_env block in build_linux.sh).
+      CCACHE_ARGS=""
+      if [ "${MECARI_CCACHE:-0}" = "1" ]; then
+        CCACHE_ARGS="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+        echo "--- ccache stats (before) ---"
+        ccache -s
+      fi
+      # shellcheck disable=SC2086 # CCACHE_ARGS is deliberately word-split
       cmake -S /work/build/export -B /work/build/cmake-$MECARI_TARGET -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_C_COMPILER=/opt/llvm/bin/clang \
@@ -114,8 +149,13 @@ for TARGET in "${TARGETS[@]}"; do
         -DCMAKE_C_FLAGS="$SF" \
         -DCMAKE_CXX_FLAGS="$CF" \
         -DCMAKE_SHARED_LINKER_FLAGS="$LF" \
-        -DCMAKE_EXE_LINKER_FLAGS="$LF"
-      cmake --build /work/build/cmake-$MECARI_TARGET --parallel 8
+        -DCMAKE_EXE_LINKER_FLAGS="$LF" \
+        $CCACHE_ARGS
+      # nproc, capped at 8 (the Docker VM has 8 GB RAM; same cap as the
+      # T02 Bazel notes — the CI runners report 4 cores, local VMs 15).
+      JOBS="$(nproc)"
+      if [ "$JOBS" -gt 8 ]; then JOBS=8; fi
+      cmake --build /work/build/cmake-$MECARI_TARGET --parallel "$JOBS"
       mkdir -p /work/build/out/$MECARI_TARGET
       cp /work/build/cmake-$MECARI_TARGET/libmecari_for_dart.so /work/build/out/$MECARI_TARGET/
       # Strip the installed artifact (mecari_smoke stays unstripped in the
@@ -123,6 +163,10 @@ for TARGET in "${TARGETS[@]}"; do
       # no llvm-strip; binutils strip --strip-unneeded is equivalent here
       # (drops .symtab/debug, keeps .dynsym - verified by nm -D after).
       strip --strip-unneeded /work/build/out/$MECARI_TARGET/libmecari_for_dart.so
+      if [ "${MECARI_CCACHE:-0}" = "1" ]; then
+        echo "--- ccache stats (after) ---"
+        ccache -s
+      fi
     '
 
   # Convenience paths from the staged-tree cwd used by native/scripts/bazel_sh.sh

@@ -1,67 +1,78 @@
-# T14: continuous integration.
+# T14/T23: continuous integration.
 #
-# Builds the native libraries for every supported target plus the web
-# (wasm) build, and runs the package tests. The build jobs run on every
-# push to main, every pull request, and from release.yml (workflow_call)
-# when a v* tag is pushed.
+# T23: only rebuild what actually changed. `plan` computes the
+# native/export cache keys (native/scripts/ci_keys.sh: the
+# third_party/mecari gitlink + native/** + tool/package_release.sh,
+# resp. the export-driving scripts + native/toolchains.env), probes
+# the product caches (lookup-only), decides `full` (weekly schedule,
+# dispatch/workflow_call input) and example_changed (git diff). The
+# build jobs skip when their products are cached and the run is not
+# full: linux/android are matrix jobs that skip at the STEP level
+# (GitHub's job-level `if` cannot see the matrix context — a cached
+# leg costs one cheap ubuntu runner for the gate step), while apple
+# and windows-build are static jobs with a job-level skip, so an Apple
+# hit requests no macOS runner at all. Consumers fetch the products
+# via .github/actions/native-products (cache, falling back to this
+# run's artifacts — PR and tag runs cannot write the product caches).
 #
-# All build/test logic lives in the repository scripts
-# (native/scripts/*.sh, tool/*.sh); this file only orchestrates runners,
-# caches, artifacts, and toolchain setup. CI-only behavior of those
-# scripts is switched with environment variables:
-#   MECARI_DOCKER_APPLY_PATCHES=1 - apply the export patches inside the
-#     container (on Linux runners the export is written by container
-#     root, which the unprivileged host user cannot patch).
+# Docs-only changes (**.md, docs/**, LICENSE, THIRD_PARTY_NOTICES) do
+# not trigger the workflow. Only superseded runs of the same PR are
+# cancelled; main (incl. the Pages deployment) and release runs never.
 #
-# The Bazel cache is persisted by native/scripts/bazel_cache.sh: bazel
-# must run on the Docker named volume (its processwrapper sandbox breaks
-# on bind mounts through the macOS Docker FUSE sharing layer), so the
-# volume contents are shuttled to/from build/bazel-cache (the
-# actions/cache path) around the build — hosted runners only; on the
-# self-hosted runner the named volume is persistent, so the cache and
-# shuttle steps are skipped there entirely.
+# Cache families: exact keys for the products (restore-keys would
+# resurrect stale artifacts), saves only on non-PR, non-workflow_call
+# runs (PR caches are unreadable from main, tag caches from everywhere
+# else): export-<export_key> (build/export + build/out/web),
+# native-<target>-<native_key> (build/out/<target>, + the windows
+# smoke exe). Rolling ccache-<target>-<hash of
+# native/toolchains.env>-<run_id> with restore-keys prefix (the apple
+# job builds five targets in one runner and keeps one `ccache-apple-`
+# entry holding the five per-target CCACHE_DIRs). Builds run with
+# MECARI_CCACHE=1 (native/scripts/build_*.sh; the upstream CI image
+# ships no ccache — the Dockerfile apt-installs it, macOS runners
+# brew-install, ubuntu runners apt).
 #
-# Debugging on a local self-hosted runner: set the repository variable
-# MECARI_SELF_HOSTED=true and the build jobs below (export, linux, android,
-# windows-build, apple, dart, and the example apple leg) run on the
-# ["self-hosted","mecari"] runner instead of GitHub-hosted images — see
-# RELEASING.md ("Debugging CI on a self-hosted runner"). windows-test and
-# the example linux leg always stay on GitHub-hosted runners. Toolchain
-# setup actions (xcode-select, setup-ndk, setup-dart, flutter-action) are
-# skipped on the self-hosted runner, which uses the machine's own Xcode
-# 27.2, NDK, Dart, and Flutter.
+# Toolchain pins live in native/toolchains.env; build/test logic in
+# native/scripts/*.sh and tool/*.sh; Bazel runs on the Docker named
+# volume (its sandbox breaks on bind mounts through the macOS Docker
+# FUSE layer — native/scripts/bazel_cache.sh shuttles it, hosted
+# runners only). Self-hosted debugging (RELEASING.md):
+# MECARI_SELF_HOSTED=true moves the export, linux, android,
+# windows-build, apple, and example-apple jobs to the
+# ["self-hosted","mecari"] runner; dart (ubuntu since T23),
+# windows-test, example-linux, example-android, and pages always stay
+# hosted.
 #
-# Artifacts (each preserves its path below build/out so every consumer
-# can reconstruct the AGENTS.md layout by downloading into build/out with
-# merge-multiple):
-#   export        build/export (the Bazel-free CMake source tree)
-#   web           build/out/web
-#   apple         build/out/{macos,ios}-*  (5 dylibs)
-#   android       build/out/android-{arm64,x64}
-#   linux-arm64   build/out/linux-arm64
-#   linux-x64     build/out/linux-x64
-#   windows-x64   build/out/windows-x64 (DLL)
-#   windows-smoke build/cmake-windows-x64/mecari_smoke.exe (run on a real
-#                 Windows runner by the windows-test job)
-#
-# After the builds pass on main (push) or a manual workflow_dispatch, the
-# `pages` job deploys the example web build to GitHub Pages
-# (https://huanglizhuo.github.io/mecari_for_dart/): it reuses the `web`
-# artifact (no wasm rebuild), builds example/ with
-# example/tool/build_pages.sh --base-href /mecari_for_dart/, and publishes
-# example/build/web via actions/upload-pages-artifact +
-# actions/deploy-pages. The Pages site (source = GitHub Actions) must be
-# enabled once by the repository owner (gh api or Settings -> Pages); the
-# job then just deploys. PRs and release.yml's workflow_call never deploy.
+# Artifacts: export, web, apple, android-arm64, android-x64,
+# linux-arm64, linux-x64, windows-x64, windows-smoke. pages (main
+# push / dispatch only) deploys example/build/web to
+# https://huanglizhuo.github.io/mecari_for_dart/ from the cached web
+# products; PRs and workflow_call never deploy.
 
 name: ci
 
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'THIRD_PARTY_NOTICES']
   pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'THIRD_PARTY_NOTICES']
+  schedule:
+    # Weekly full run, Monday 03:17 UTC; schedule runs on the default
+    # branch only.
+    - cron: '17 3 * * 1'
   workflow_dispatch:
+    inputs:
+      full:
+        description: 'Rebuild every native target even when product caches hit'
+        type: boolean
+        default: false
   workflow_call:
+    inputs:
+      full:
+        description: 'Rebuild every native target (release.yml passes true)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -71,10 +82,123 @@ concurrency:
   # is the caller's name ("release"), which made this group equal to
   # release.yml's own `release-<ref>` group and deadlocked the release.
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Only superseded runs of the same pull request are cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    # The single decision point every other job branches on.
+    runs-on: ubuntu-24.04
+    outputs:
+      full: ${{ github.event_name == 'schedule' || inputs.full == true }}
+      native_key: ${{ steps.keys.outputs.native_key }}
+      export_key: ${{ steps.keys.outputs.export_key }}
+      example_changed: ${{ steps.changes.outputs.example_changed }}
+      export_hit: ${{ steps.probe_export.outputs.cache-hit }}
+      apple_hit: ${{ steps.apple.outputs.apple_hit }}
+      macos-arm64_hit: ${{ steps.probe_macos_arm64.outputs.cache-hit }}
+      macos-x64_hit: ${{ steps.probe_macos_x64.outputs.cache-hit }}
+      ios-arm64_hit: ${{ steps.probe_ios_arm64.outputs.cache-hit }}
+      ios-sim-arm64_hit: ${{ steps.probe_ios_sim_arm64.outputs.cache-hit }}
+      ios-sim-x64_hit: ${{ steps.probe_ios_sim_x64.outputs.cache-hit }}
+      android-arm64_hit: ${{ steps.probe_android_arm64.outputs.cache-hit }}
+      android-x64_hit: ${{ steps.probe_android_x64.outputs.cache-hit }}
+      linux-arm64_hit: ${{ steps.probe_linux_arm64.outputs.cache-hit }}
+      linux-x64_hit: ${{ steps.probe_linux_x64.outputs.cache-hit }}
+      windows-x64_hit: ${{ steps.probe_windows_x64.outputs.cache-hit }}
+    steps:
+      # Full history: github.event.before can be further back than HEAD^.
+      # No submodules: the keys use the gitlink sha from the tree.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Compute the native/export cache keys
+        id: keys
+        run: native/scripts/ci_keys.sh >> "$GITHUB_OUTPUT"
+
+      - name: Determine whether example/ changed
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ]; then
+            base="$BASE"
+          else
+            base="$BEFORE"
+          fi
+          # No base (schedule/dispatch/workflow_call), or an all-zero or
+          # unreachable before-sha: treat everything as changed.
+          if [ -z "$base" ] ||
+             [ "$base" = "0000000000000000000000000000000000000000" ] ||
+             ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "example_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "$(git diff --name-only "$base" "$GITHUB_SHA" -- example)" ]; then
+            echo "example_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "example_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Lookup-only probes; a PR run sees the default branch's entries.
+      - id: probe_export
+        uses: ./.github/actions/probe-cache
+        with: {key: "export-${{ steps.keys.outputs.export_key }}"}
+      - id: probe_macos_arm64
+        uses: ./.github/actions/probe-cache
+        with: {key: "native-macos-arm64-${{ steps.keys.outputs.native_key }}"}
+      - id: probe_macos_x64
+        uses: ./.github/actions/probe-cache
+        with: {key: "native-macos-x64-${{ steps.keys.outputs.native_key }}"}
+      - id: probe_ios_arm64
+        uses: ./.github/actions/probe-cache
+        with: {key: "native-ios-arm64-${{ steps.keys.outputs.native_key }}"}
+      - id: probe_ios_sim_arm64
+        uses: ./.github/actions/probe-cache
+        with: {key: "native-ios-sim-arm64-${{ steps.keys.outputs.native_key }}"}
+      - id: probe_ios_sim_x64
+        uses: ./.github/actions/probe-cache
+        with: {key: "native-ios-sim-x64-${{ steps.keys.outputs.native_key }}"}
+      - id: probe_android_arm64
+        uses: ./.github/actions/probe-cache
+        with: {key: "native-android-arm64-${{ steps.keys.outputs.native_key }}"}
+      - id: probe_android_x64
+        uses: ./.github/actions/probe-cache
+        with: {key: "native-android-x64-${{ steps.keys.outputs.native_key }}"}
+      - id: probe_linux_arm64
+        uses: ./.github/actions/probe-cache
+        with: {key: "native-linux-arm64-${{ steps.keys.outputs.native_key }}"}
+      - id: probe_linux_x64
+        uses: ./.github/actions/probe-cache
+        with: {key: "native-linux-x64-${{ steps.keys.outputs.native_key }}"}
+      - id: probe_windows_x64
+        uses: ./.github/actions/probe-cache
+        with: {key: "native-windows-x64-${{ steps.keys.outputs.native_key }}"}
+
+      - name: Aggregate the five Apple target hits
+        id: apple
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.probe_macos_arm64.outputs.cache-hit }}" = true ] &&
+             [ "${{ steps.probe_macos_x64.outputs.cache-hit }}" = true ] &&
+             [ "${{ steps.probe_ios_arm64.outputs.cache-hit }}" = true ] &&
+             [ "${{ steps.probe_ios_sim_arm64.outputs.cache-hit }}" = true ] &&
+             [ "${{ steps.probe_ios_sim_x64.outputs.cache-hit }}" = true ]; then
+            echo "apple_hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "apple_hit=false" >> "$GITHUB_OUTPUT"
+          fi
+
   export:
+    # Skipped when the export cache entry exists and the run is not
+    # full: consumers restore it instead. The only job that needs the
+    # third_party/mecari submodule (stage.sh).
+    needs: plan
+    if: ${{ needs.plan.outputs.full == 'true' || needs.plan.outputs.export_hit != 'true' }}
     runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'ubuntu-24.04-arm' }}
     env:
       MECARI_DOCKER_APPLY_PATCHES: "1"
@@ -87,10 +211,8 @@ jobs:
         id: sub
         run: echo "sha=$(git rev-parse HEAD:third_party/mecari)" >> "$GITHUB_OUTPUT"
 
-      # The Bazel cache steps are hosted-only: the self-hosted runner uses
-      # the machine's persistent named volume directly, so there is nothing
-      # to cache or shuttle (and its volume may carry read-only testlogs
-      # from local `bazel test` runs that a save would choke on).
+      # Hosted-only: the self-hosted runner uses its persistent volume
+      # (which may carry read-only testlogs a save would choke on).
       - name: Cache Bazel output base
         if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
@@ -112,13 +234,10 @@ jobs:
           path: .cache/tools
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/scripts/fetch_tools.sh') }}
 
-      - name: Cache mecari models
-        if: runner.environment != 'self-hosted'
-        uses: actions/cache@v4
+      - uses: ./.github/actions/models
         with:
-          path: .cache/models
-          key: models-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/download_models.sh') }}
-          restore-keys: models-${{ runner.os }}-${{ runner.arch }}-
+          cache: ${{ runner.environment != 'self-hosted' }}
+          key-hash: ${{ hashFiles('tool/download_models.sh') }}
 
       - name: Export the Bazel compile closure
         run: native/scripts/export.sh
@@ -130,26 +249,32 @@ jobs:
         if: always() && runner.environment != 'self-hosted'
         run: native/scripts/bazel_cache.sh save
 
-      - name: Download models
-        run: tool/download_models.sh
-
       - name: Web smoke test (node)
         run: node native/test/web_smoke.mjs .cache/models
 
-      - name: Upload export artifact
-        uses: actions/upload-artifact@v4
+      - name: Save export products (build/export + build/out/web)
+        if: github.event_name != 'pull_request' && github.event_name != 'workflow_call'
+        uses: actions/cache/save@v4
         with:
-          name: export
-          path: build/export
+          path: |
+            build/export
+            build/out/web
+          key: export-${{ needs.plan.outputs.export_key }}
+          enableCrossOsArchive: true
 
-      - name: Upload web artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: web
-          path: build/out
+      - uses: ./.github/actions/upload-out
+        with: {name: export, path: build/export}
+
+      - uses: ./.github/actions/upload-out
+        with: {name: web, path: build/out}
 
   linux:
-    needs: export
+    # One matrix leg per target (T23: was one job building both
+    # serially). Step-level skipping: a cached leg starts a cheap
+    # ubuntu runner whose gate step skips everything else. The x64 leg
+    # runs under Rosetta/QEMU on Apple-Silicon self-hosted hosts.
+    needs: [plan, export]
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -160,98 +285,180 @@ jobs:
             hosted-runner: ubuntu-24.04
     runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || matrix.hosted-runner }}
     steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
+      - name: Skip when the products are cached (not full)
+        id: gate
+        env:
+          FULL: ${{ needs.plan.outputs.full }}
+          HIT: ${{ needs.plan.outputs[format('{0}_hit', matrix.target)] }}
+        run: |
+          if [ "$FULL" != "true" ] && [ "$HIT" = "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "linux ${{ matrix.target }}: products cached and not full; skipping the build steps"
+          fi
 
-      - name: Download export artifact
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+        if: steps.gate.outputs.skip != 'true'
+
+      - uses: ./.github/actions/native-products
+        if: steps.gate.outputs.skip != 'true'
         with:
-          name: export
-          path: build/export
+          tree: true
+          export-key: ${{ needs.plan.outputs.export_key }}
 
       - name: Cache pinned build tools
-        if: runner.environment != 'self-hosted'
+        if: runner.environment != 'self-hosted' && steps.gate.outputs.skip != 'true'
         uses: actions/cache@v4
         with:
           path: .cache/tools
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/scripts/fetch_tools.sh') }}
 
-      - name: Cache mecari models
-        if: runner.environment != 'self-hosted'
-        uses: actions/cache@v4
+      - uses: ./.github/actions/models
+        if: steps.gate.outputs.skip != 'true'
         with:
-          path: .cache/models
-          key: models-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/download_models.sh') }}
-          restore-keys: models-${{ runner.os }}-${{ runner.arch }}-
+          cache: ${{ runner.environment != 'self-hosted' }}
+          key-hash: ${{ hashFiles('tool/download_models.sh') }}
 
-      - name: Download models
-        run: tool/download_models.sh
+      - name: Restore ccache
+        if: steps.gate.outputs.skip != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/ccache/${{ matrix.target }}
+          key: ccache-${{ matrix.target }}-${{ hashFiles('native/toolchains.env') }}-${{ github.run_id }}
+          restore-keys: ccache-${{ matrix.target }}-${{ hashFiles('native/toolchains.env') }}-
 
       - name: Build (native architecture, no emulation)
+        if: steps.gate.outputs.skip != 'true'
         run: native/scripts/build_linux.sh ${{ matrix.target }}
+        env:
+          MECARI_CCACHE: "1"
 
       - name: C smoke test + Dart tests in the Linux container
+        if: steps.gate.outputs.skip != 'true'
         run: native/scripts/test_linux.sh ${{ matrix.target }}
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: ./.github/actions/save-native
         with:
-          name: ${{ matrix.target }}
-          path: build/out
+          target: ${{ matrix.target }}
+          native-key: ${{ needs.plan.outputs.native_key }}
+          save: ${{ steps.gate.outputs.skip != 'true' }}
+
+      # Runs on failure too — the compiles succeeded; not on skip
+      # (nothing was built, the entry would only churn).
+      - name: Save ccache
+        if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' && github.event_name != 'pull_request' && github.event_name != 'workflow_call' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/ccache/${{ matrix.target }}
+          key: ccache-${{ matrix.target }}-${{ hashFiles('native/toolchains.env') }}-${{ github.run_id }}
+
+      - name: Upload artifact
+        if: steps.gate.outputs.skip != 'true'
+        uses: ./.github/actions/upload-out
+        with: {name: "${{ matrix.target }}", path: build/out}
 
   android:
-    needs: export
+    # T23: one matrix leg per ABI (was a single job building both
+    # serially). Step-level skipping like the linux job.
+    needs: [plan, export]
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: android-arm64
+          - target: android-x64
     runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'ubuntu-24.04' }}
     steps:
+      - name: Skip when the products are cached (not full)
+        id: gate
+        env:
+          FULL: ${{ needs.plan.outputs.full }}
+          HIT: ${{ needs.plan.outputs[format('{0}_hit', matrix.target)] }}
+        run: |
+          if [ "$FULL" != "true" ] && [ "$HIT" = "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "android ${{ matrix.target }}: products cached and not full; skipping the build steps"
+          fi
+
       - uses: actions/checkout@v5
-        with:
-          submodules: recursive
+        if: steps.gate.outputs.skip != 'true'
 
-      - name: Download export artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: export
-          path: build/export
+      - uses: ./.github/actions/toolchain-env
+        if: steps.gate.outputs.skip != 'true'
 
-      # r28c is the release alias of NDK 28.2.13676358 (setup-ndk 404s on
-      # the full version number). The self-hosted macOS runner uses the
+      - uses: ./.github/actions/native-products
+        if: steps.gate.outputs.skip != 'true'
+        with:
+          tree: true
+          export-key: ${{ needs.plan.outputs.export_key }}
+
+      # r28c is the release alias of NDK 28.2.13676358 (setup-ndk 404s
+      # on the full version number); the alias comes from
+      # native/toolchains.env. The self-hosted macOS runner uses the
       # machine's NDK at ~/Library/Android/sdk/ndk/28.2.13676358
-      # (build_android.sh's default).
+      # (build_android.sh's default via native/toolchains.env).
       - name: Set up NDK r28c (28.2.13676358)
-        if: runner.environment != 'self-hosted'
+        if: runner.environment != 'self-hosted' && steps.gate.outputs.skip != 'true'
         uses: nttld/setup-ndk@v1
         id: ndk
         with:
-          ndk-version: r28c
+          ndk-version: ${{ env.MECARI_NDK_ALIAS }}
 
-      - name: Build android-arm64 and android-x64
+      - name: Install ccache
+        if: steps.gate.outputs.skip != 'true'
         run: |
-          native/scripts/build_android.sh android-arm64
-          native/scripts/build_android.sh android-x64
+          if [ "$RUNNER_OS" = macOS ]; then
+            command -v ccache >/dev/null 2>&1 || brew install ccache
+          else
+            sudo apt-get install -y ccache
+          fi
+
+      - name: Restore ccache
+        if: steps.gate.outputs.skip != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/ccache/${{ matrix.target }}
+          key: ccache-${{ matrix.target }}-${{ hashFiles('native/toolchains.env') }}-${{ github.run_id }}
+          restore-keys: ccache-${{ matrix.target }}-${{ hashFiles('native/toolchains.env') }}-
+
+      - name: Build ${{ matrix.target }}
+        if: steps.gate.outputs.skip != 'true'
+        run: native/scripts/build_android.sh ${{ matrix.target }}
         env:
+          MECARI_CCACHE: "1"
           NDK: ${{ runner.environment != 'self-hosted' && steps.ndk.outputs.ndk-path || '' }}
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: ./.github/actions/save-native
         with:
-          name: android
-          path: build/out
+          target: ${{ matrix.target }}
+          native-key: ${{ needs.plan.outputs.native_key }}
+          save: ${{ steps.gate.outputs.skip != 'true' }}
+
+      - name: Save ccache
+        if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' && github.event_name != 'pull_request' && github.event_name != 'workflow_call' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/ccache/${{ matrix.target }}
+          key: ccache-${{ matrix.target }}-${{ hashFiles('native/toolchains.env') }}-${{ github.run_id }}
+
+      - name: Upload artifact
+        if: steps.gate.outputs.skip != 'true'
+        uses: ./.github/actions/upload-out
+        with: {name: "${{ matrix.target }}", path: build/out}
 
   windows-build:
     # Cross-compiled with llvm-mingw on Linux (native/scripts/build_windows.sh).
-    needs: export
+    # Static job (single target); job-level skip like apple.
+    needs: [plan, export]
+    if: ${{ !failure() && !cancelled() && (needs.plan.outputs.full == 'true' || needs.plan.outputs.windows-x64_hit != 'true') }}
     runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v5
-        with:
-          submodules: recursive
 
-      - name: Download export artifact
-        uses: actions/download-artifact@v4
+      - uses: ./.github/actions/native-products
         with:
-          name: export
-          path: build/export
+          tree: true
+          export-key: ${{ needs.plan.outputs.export_key }}
 
       - name: Cache llvm-mingw toolchain
         if: runner.environment != 'self-hosted'
@@ -260,56 +467,207 @@ jobs:
           path: .cache/toolchains
           key: toolchains-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/scripts/fetch_llvm_mingw.sh') }}
 
+      - name: Install ccache
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            command -v ccache >/dev/null 2>&1 || brew install ccache
+          else
+            sudo apt-get install -y ccache
+          fi
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/ccache/windows-x64
+          key: ccache-windows-x64-${{ hashFiles('native/toolchains.env') }}-${{ github.run_id }}
+          restore-keys: ccache-windows-x64-${{ hashFiles('native/toolchains.env') }}-
+
       - name: Cross-compile windows-x64
         run: native/scripts/build_windows.sh
+        env:
+          MECARI_CCACHE: "1"
 
-      - name: Upload DLL artifact
-        uses: actions/upload-artifact@v4
+      # Not the save-native composite: this entry also carries the
+      # smoke exe the windows-test job runs.
+      - name: Save native products (+ smoke exe)
+        if: github.event_name != 'pull_request' && github.event_name != 'workflow_call'
+        uses: actions/cache/save@v4
         with:
-          name: windows-x64
-          path: build/out
+          path: |
+            build/out/windows-x64
+            build/cmake-windows-x64/mecari_smoke.exe
+          key: native-windows-x64-${{ needs.plan.outputs.native_key }}
+          enableCrossOsArchive: true
 
-      - name: Upload smoke executable artifact
-        uses: actions/upload-artifact@v4
+      - name: Save ccache
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'workflow_call' }}
+        uses: actions/cache/save@v4
         with:
-          name: windows-smoke
-          path: build/cmake-windows-x64/mecari_smoke.exe
+          path: .cache/ccache/windows-x64
+          key: ccache-windows-x64-${{ hashFiles('native/toolchains.env') }}-${{ github.run_id }}
+
+      - uses: ./.github/actions/upload-out
+        with: {name: windows-x64, path: build/out}
+
+      - uses: ./.github/actions/upload-out
+        with: {name: windows-smoke, path: build/cmake-windows-x64/mecari_smoke.exe}
+
+  apple:
+    # The xcode-27 image (macOS 27.0.1 arm64) ships Xcode 27.2/27.1/27.0
+    # plus CMake and Ninja; Xcode >= 27 provides libc++ 22 (AGENTS.md).
+    # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
+    # The self-hosted macOS runner already runs Xcode 27.2 by default.
+    # Job-level skip: when ALL five Apple product caches exist and the
+    # run is not full, no macOS runner is requested at all. The
+    # macOS-host dart test lives here (E.3); when the caches hit, this
+    # job (and test) is skipped — the native inputs are unchanged since
+    # the run that tested them.
+    needs: [plan, export]
+    if: ${{ !failure() && !cancelled() && (needs.plan.outputs.full == 'true' || needs.plan.outputs.apple_hit != 'true') }}
+    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'xcode-27' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/toolchain-env
+
+      - name: Select Xcode ${{ env.MECARI_XCODE_VERSION }}
+        if: runner.environment != 'self-hosted'
+        run: |
+          sudo xcode-select -s "/Applications/Xcode_${MECARI_XCODE_VERSION}.app"
+          xcodebuild -version
+          # _LIBCPP_VERSION is only defined once a libc++ header is
+          # included; <version> is the canonical umbrella. AGENTS.md
+          # requires libc++ >= 22 (220000).
+          v="$(echo '#include <version>' | xcrun clang++ -dM -E -x c++ - -std=c++20 \
+                | sed -n 's/^#define _LIBCPP_VERSION //p')"
+          echo "_LIBCPP_VERSION=$v"
+          [ -n "$v" ] && [ "$v" -ge 220000 ] || { \
+            echo "error: libc++ < 22 (Xcode >= 27 required, see AGENTS.md)" >&2; exit 1; }
+
+      - name: Install ccache
+        run: command -v ccache >/dev/null 2>&1 || brew install ccache
+
+      - uses: ./.github/actions/native-products
+        with:
+          tree: true
+          export-key: ${{ needs.plan.outputs.export_key }}
+
+      - uses: ./.github/actions/models
+        with:
+          cache: ${{ runner.environment != 'self-hosted' }}
+          key-hash: ${{ hashFiles('tool/download_models.sh') }}
+
+      # One entry for the whole job (build_apple.sh keeps five separate
+      # CCACHE_DIRs, one per target, listed in the path below).
+      - name: Restore ccache (all five Apple targets)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .cache/ccache/macos-arm64
+            .cache/ccache/macos-x64
+            .cache/ccache/ios-arm64
+            .cache/ccache/ios-sim-arm64
+            .cache/ccache/ios-sim-x64
+          key: ccache-apple-${{ hashFiles('native/toolchains.env') }}-${{ github.run_id }}
+          restore-keys: ccache-apple-${{ hashFiles('native/toolchains.env') }}-
+
+      - name: Build all five Apple targets
+        run: |
+          for target in macos-arm64 macos-x64 ios-arm64 ios-sim-arm64 ios-sim-x64; do
+            native/scripts/build_apple.sh "$target"
+          done
+        env:
+          MECARI_CCACHE: "1"
+
+      - name: macOS arm64 smoke test
+        run: build/cmake-macos-arm64/mecari_smoke .cache/models
+
+      - uses: dart-lang/setup-dart@v1
+        if: runner.environment != 'self-hosted'
+        with:
+          # The action's input is `sdk` (a wrong name like
+          # dart-sdk-version is silently ignored and installs latest).
+          sdk: ${{ env.MECARI_DART_SDK }}
+
+      - name: Cache pub cache
+        if: runner.environment != 'self-hosted'
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'example/pubspec.lock') }}
+
+      - name: Dart tests (VM, against the just-built macos-arm64 dylib)
+        run: |
+          # --no-example: pub also resolves ./example (a Flutter package)
+          # by default, which fails without the Flutter SDK.
+          dart pub get --no-example
+          dart test
+
+      - uses: ./.github/actions/save-native
+        with: {target: macos-arm64, native-key: "${{ needs.plan.outputs.native_key }}"}
+      - uses: ./.github/actions/save-native
+        with: {target: macos-x64, native-key: "${{ needs.plan.outputs.native_key }}"}
+      - uses: ./.github/actions/save-native
+        with: {target: ios-arm64, native-key: "${{ needs.plan.outputs.native_key }}"}
+      - uses: ./.github/actions/save-native
+        with: {target: ios-sim-arm64, native-key: "${{ needs.plan.outputs.native_key }}"}
+      - uses: ./.github/actions/save-native
+        with: {target: ios-sim-x64, native-key: "${{ needs.plan.outputs.native_key }}"}
+
+      - name: Save ccache
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'workflow_call' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .cache/ccache/macos-arm64
+            .cache/ccache/macos-x64
+            .cache/ccache/ios-arm64
+            .cache/ccache/ios-sim-arm64
+            .cache/ccache/ios-sim-x64
+          key: ccache-apple-${{ hashFiles('native/toolchains.env') }}-${{ github.run_id }}
+
+      - uses: ./.github/actions/upload-out
+        with: {name: apple, path: build/out}
 
   windows-test:
-    # First run of the cross-compiled DLL on real Windows: the C smoke test
-    # (mecari_smoke.exe) and the full Dart test suite against the downloaded
-    # build/out layout (local_build_dir).
-    needs: windows-build
+    # First run of the cross-compiled DLL on real Windows: the C smoke
+    # test and the full Dart test suite (local_build_dir). Not
+    # native-products-action material: the cache entry additionally
+    # carries the smoke exe, so the restore/fallback stays inline.
+    needs: [plan, windows-build]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-        with:
-          submodules: recursive
 
+      - uses: ./.github/actions/toolchain-env
+
+      - name: Restore windows-x64 products from cache
+        id: native_windows
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/out/windows-x64
+            build/cmake-windows-x64/mecari_smoke.exe
+          key: native-windows-x64-${{ needs.plan.outputs.native_key }}
+          enableCrossOsArchive: true
       - name: Download windows-x64 artifact
+        if: steps.native_windows.outputs.cache-hit != 'true'
         uses: actions/download-artifact@v4
         with:
           name: windows-x64
           path: build/out
           merge-multiple: true
-
       - name: Download smoke executable artifact
+        if: steps.native_windows.outputs.cache-hit != 'true'
         uses: actions/download-artifact@v4
         with:
           name: windows-smoke
           path: build/cmake-windows-x64
 
-      - name: Cache mecari models
-        if: runner.environment != 'self-hosted'
-        uses: actions/cache@v4
+      - uses: ./.github/actions/models
         with:
-          path: .cache/models
-          key: models-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/download_models.sh') }}
-          restore-keys: models-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Download models
-        shell: bash
-        run: tool/download_models.sh
+          key-hash: ${{ hashFiles('tool/download_models.sh') }}
 
       - name: C smoke test
         shell: bash
@@ -319,121 +677,59 @@ jobs:
 
       - uses: dart-lang/setup-dart@v1
         with:
-          sdk: 3.13.7
+          sdk: ${{ env.MECARI_DART_SDK }}
+
+      - name: Cache pub cache
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\Pub\Cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'example/pubspec.lock') }}
 
       - name: Dart tests
         run: |
-          # --no-example: pub also resolves ./example (a Flutter package)
-          # by default, which fails without the Flutter SDK.
+          # --no-example: see the apple job.
           dart pub get --no-example
           dart test
 
-  apple:
-    # The xcode-27 image (macOS 27.0.1 arm64) ships Xcode 27.2/27.1/27.0
-    # plus CMake and Ninja; Xcode >= 27 provides libc++ 22 (AGENTS.md).
-    # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
-    # The self-hosted macOS runner already runs Xcode 27.2 by default.
-    needs: export
-    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'xcode-27' }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-
-      - name: Select Xcode 27.2
-        if: runner.environment != 'self-hosted'
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          xcodebuild -version
-          # _LIBCPP_VERSION is only defined once a libc++ header is
-          # included (empty input defines nothing); <version> is the
-          # canonical umbrella. AGENTS.md requires libc++ >= 22 (220000).
-          v="$(echo '#include <version>' | xcrun clang++ -dM -E -x c++ - -std=c++20 \
-                | sed -n 's/^#define _LIBCPP_VERSION //p')"
-          echo "_LIBCPP_VERSION=$v"
-          [ -n "$v" ] && [ "$v" -ge 220000 ] || { \
-            echo "error: libc++ < 22 (Xcode >= 27 required, see AGENTS.md)" >&2; exit 1; }
-
-      - name: Download export artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: export
-          path: build/export
-
-      - name: Cache mecari models
-        if: runner.environment != 'self-hosted'
-        uses: actions/cache@v4
-        with:
-          path: .cache/models
-          key: models-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/download_models.sh') }}
-          restore-keys: models-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Download models
-        run: tool/download_models.sh
-
-      - name: Build all five Apple targets
-        run: |
-          for target in macos-arm64 macos-x64 ios-arm64 ios-sim-arm64 ios-sim-x64; do
-            native/scripts/build_apple.sh "$target"
-          done
-
-      - name: macOS arm64 smoke test
-        run: build/cmake-macos-arm64/mecari_smoke .cache/models
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: apple
-          path: build/out
-
   dart:
-    # Package-level checks on the same image as the apple job: analyzer,
-    # VM tests against the prebuilt macos-arm64 dylib, and the Chrome web
-    # tests (dart2js + dart2wasm) against the wasm artifact.
-    # The self-hosted macOS runner uses the Dart on PATH.
-    needs: [apple, export]
-    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'xcode-27' }}
+    # T23: runs on ubuntu-24.04 — the VM tests run against the restored
+    # linux-x64 library (the build hook resolves the host platform), the
+    # Chrome web tests (dart2js + dart2wasm) against the web products.
+    needs: [plan, export, linux]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-        with:
-          submodules: recursive
 
-      - name: Download apple artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: apple
-          path: build/out
-          merge-multiple: true
+      - uses: ./.github/actions/toolchain-env
 
-      - name: Download web artifact
-        uses: actions/download-artifact@v4
+      - uses: ./.github/actions/native-products
         with:
-          name: web
-          path: build/out
-          merge-multiple: true
+          target: linux-x64
+          native-key: ${{ needs.plan.outputs.native_key }}
 
-      - name: Cache mecari models
-        if: runner.environment != 'self-hosted'
+      - uses: ./.github/actions/native-products
+        with:
+          web: true
+          export-key: ${{ needs.plan.outputs.export_key }}
+
+      - uses: ./.github/actions/models
+        with:
+          key-hash: ${{ hashFiles('tool/download_models.sh') }}
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: ${{ env.MECARI_DART_SDK }}
+
+      - name: Cache pub cache
         uses: actions/cache@v4
         with:
-          path: .cache/models
-          key: models-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/download_models.sh') }}
-          restore-keys: models-${{ runner.os }}-${{ runner.arch }}-
-
-      # Note: the action's input is `sdk` (a wrong name like
-      # dart-sdk-version is silently ignored and installs latest stable).
-      - uses: dart-lang/setup-dart@v1
-        if: runner.environment != 'self-hosted'
-        with:
-          sdk: 3.13.7
-
-      - name: Download models
-        run: tool/download_models.sh
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'example/pubspec.lock') }}
 
       - name: dart analyze --fatal-infos
         run: |
-          # --no-example: pub also resolves ./example (a Flutter package)
-          # by default, which fails without the Flutter SDK.
+          # --no-example: see the apple job.
           dart pub get --no-example
           dart analyze --fatal-infos
 
@@ -443,153 +739,201 @@ jobs:
       - name: Web tests (dart2js + dart2wasm in Chrome)
         run: tool/test_web.sh
 
-  example:
-    # The Flutter example app: analyzer + macos/web/apk/ios-simulator builds
-    # on the Apple image, linux build on ubuntu-24.04 (T19 added the linux
-    # platform). All builds use the hook's local_build_dir (../build/out),
-    # i.e. exactly the artifacts produced by the jobs above.
-    # In self-hosted mode only the apple leg moves to the local runner
-    # (it uses the machine's Flutter); the linux leg always runs hosted.
-    # needs covers every artifact either leg downloads: apple + android +
-    # web (apple leg) and linux (linux leg downloads linux-x64).
-    needs: [apple, android, export, linux]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - leg: apple
-            hosted-runner: xcode-27
-            self-hosted-leg: true
-          - leg: linux
-            hosted-runner: ubuntu-24.04
-            self-hosted-leg: false
-    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && matrix.self-hosted-leg && fromJSON('["self-hosted","mecari"]') || matrix.hosted-runner }}
+  example-linux:
+    # T23: the example's linux + web builds moved off the Apple image to
+    # ubuntu (E.4). Needs the linux-x64 products (the build hook for
+    # `dart run` in prepare_web.sh, the app link) and the web products.
+    needs: [plan, export, linux]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-        with:
-          submodules: recursive
 
-      - name: Download apple artifact
-        if: runner.os == 'macOS'
-        uses: actions/download-artifact@v4
-        with:
-          name: apple
-          path: build/out
-          merge-multiple: true
+      - uses: ./.github/actions/toolchain-env
 
-      - name: Download android artifact
-        if: runner.os == 'macOS'
-        uses: actions/download-artifact@v4
+      - uses: ./.github/actions/native-products
         with:
-          name: android
-          path: build/out
-          merge-multiple: true
+          target: linux-x64
+          native-key: ${{ needs.plan.outputs.native_key }}
 
-      - name: Download web artifact
-        if: runner.os == 'macOS'
-        uses: actions/download-artifact@v4
+      - uses: ./.github/actions/native-products
         with:
-          name: web
-          path: build/out
-          merge-multiple: true
-
-      - name: Download linux-x64 artifact
-        if: runner.os == 'Linux'
-        uses: actions/download-artifact@v4
-        with:
-          name: linux-x64
-          path: build/out
-          merge-multiple: true
-
-      # The self-hosted macOS runner uses the Flutter on PATH (3.47.8).
-      - uses: subosito/flutter-action@v2
-        if: runner.environment != 'self-hosted'
-        with:
-          flutter-version: 3.47.8
-
-      - name: Select Xcode 27.2
-        if: runner.os == 'macOS' && runner.environment != 'self-hosted'
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          xcodebuild -version
+          web: true
+          export-key: ${{ needs.plan.outputs.export_key }}
 
       - name: Install Linux desktop build dependencies
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev liblzma-dev libstdc++-13-dev
+
+      - name: Cache pub cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'example/pubspec.lock') }}
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.MECARI_FLUTTER_VERSION }}
+          cache: true
+
+      - name: flutter pub get
+        working-directory: example
+        run: flutter pub get
+
+      - name: flutter build linux
+        working-directory: example
+        run: flutter build linux
+
+      - name: Install web assets (example/web)
+        working-directory: example
+        run: tool/prepare_web.sh
+
+      - name: flutter build web
+        working-directory: example
+        run: flutter build web
+
+  example-android:
+    # T23: the example APK build moved off the Apple image to ubuntu
+    # (E.4), with the JDK (temurin 17) and a Gradle cache.
+    needs: [plan, android]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/toolchain-env
+
+      - uses: ./.github/actions/native-products
+        with:
+          target: android-arm64
+          native-key: ${{ needs.plan.outputs.native_key }}
+
+      - uses: ./.github/actions/native-products
+        with:
+          target: android-x64
+          native-key: ${{ needs.plan.outputs.native_key }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('example/android/**/*.gradle*', 'example/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Cache pub cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'example/pubspec.lock') }}
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.MECARI_FLUTTER_VERSION }}
+          cache: true
+
+      - name: flutter pub get
+        working-directory: example
+        run: flutter pub get
+
+      - name: flutter build apk
+        working-directory: example
+        run: flutter build apk --target-platform android-arm64,android-x64
+
+  example-apple:
+    # T23: only flutter build macos + ios --simulator remain on the Apple
+    # image (the web build moved to example-linux, the APK to
+    # example-android). Runs only when the Apple products were rebuilt
+    # in this run, example/ changed, or the run is full — otherwise it
+    # is skipped and no macOS runner is requested. In self-hosted mode
+    # this leg moves to the local runner (its own Flutter).
+    needs: [plan, apple]
+    if: ${{ !failure() && !cancelled() && (needs.plan.outputs.full == 'true' || needs.plan.outputs.apple_hit != 'true' || needs.plan.outputs.example_changed == 'true') }}
+    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'xcode-27' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/toolchain-env
+
+      # flutter build macos (arm64 host) and flutter build ios --simulator
+      # resolve macos-arm64 and ios-sim-arm64 through the build hook; the
+      # `apple` artifact (one artifact, all five targets) is the fallback
+      # for either.
+      - uses: ./.github/actions/native-products
+        with:
+          target: macos-arm64
+          artifact: apple
+          native-key: ${{ needs.plan.outputs.native_key }}
+
+      - uses: ./.github/actions/native-products
+        with:
+          target: ios-sim-arm64
+          artifact: apple
+          native-key: ${{ needs.plan.outputs.native_key }}
+
+      - name: Cache pub cache
+        if: runner.environment != 'self-hosted'
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'example/pubspec.lock') }}
+
+      - uses: subosito/flutter-action@v2
+        if: runner.environment != 'self-hosted'
+        with:
+          flutter-version: ${{ env.MECARI_FLUTTER_VERSION }}
+          cache: true
+
+      - name: Select Xcode ${{ env.MECARI_XCODE_VERSION }}
+        if: runner.environment != 'self-hosted'
+        run: |
+          sudo xcode-select -s "/Applications/Xcode_${MECARI_XCODE_VERSION}.app"
+          xcodebuild -version
 
       - name: flutter pub get
         working-directory: example
         run: flutter pub get
 
       - name: flutter analyze
-        if: runner.os == 'macOS'
         working-directory: example
         run: flutter analyze
 
       - name: Fetch model assets (assets/models)
-        if: runner.os == 'macOS'
         working-directory: example
         run: tool/fetch_models.sh
 
-      - name: Install web assets (example/web)
-        if: runner.os == 'macOS'
-        working-directory: example
-        run: tool/prepare_web.sh
-
       - name: flutter build macos
-        if: runner.os == 'macOS'
         working-directory: example
         run: flutter build macos
 
-      - name: flutter build web
-        if: runner.os == 'macOS'
-        working-directory: example
-        run: flutter build web
-
-      - name: flutter build apk
-        if: runner.os == 'macOS'
-        working-directory: example
-        run: flutter build apk --target-platform android-arm64,android-x64
-
       - name: flutter build ios --simulator
-        if: runner.os == 'macOS'
         working-directory: example
         run: flutter build ios --simulator --no-codesign
-
-      - name: flutter build linux
-        if: runner.os == 'Linux'
-        working-directory: example
-        run: flutter build linux
 
   pages:
     # T22: deploy the example web build to GitHub Pages after the builds
     # and the web (dart2js/dart2wasm Chrome) tests pass — push to main or
-    # manual dispatch only (never on PRs; never from release.yml's
-    # workflow_call, which runs on tag pushes). The job reuses the `web`
-    # artifact from the export job; it does not rebuild the wasm module.
-    # Always a GitHub-hosted runner (never the self-hosted debug switch):
-    # the deploy needs the github-pages environment and an OIDC token.
+    # manual dispatch only. Always hosted (the deploy needs the
+    # github-pages environment and an OIDC token).
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    # `linux` (in addition to the task's export/dart) provides the
-    # linux-x64 artifact below: `dart run` inside tool/prepare_web.sh
-    # runs the package build hooks for the HOST target, so build/out
-    # needs the ubuntu runner's host library (linux-x64). A web-only
-    # build/out makes that hook fail (verified by local simulation);
-    # `flutter build web` itself never runs it.
-    needs: [export, dart, linux]
-    # ubuntu (not the scarce hosted macOS runners — the example apple leg
-    # once queued 15 min and was never acquired): a web build needs no
-    # Xcode, and the linux-x64 artifact satisfies the host hook above.
-    # Same Flutter installation as the example job (subosito/flutter-action
-    # 3.47.8); no Linux desktop deps — nothing native is linked.
+      !failure() && !cancelled() &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    # `linux` (beyond the task's export/dart) gates both matrix legs and
+    # provides the linux-x64 products: `dart run` inside
+    # tool/prepare_web.sh runs the build hooks for the HOST target, so
+    # build/out needs the host library (`flutter build web` never does).
+    needs: [plan, export, linux, dart]
     runs-on: ubuntu-24.04
     # Job-level permissions replace the workflow-level `contents: read`
-    # for this job (unspecified scopes become none), so everything this
-    # job needs is granted here: checkout, Pages deployment, OIDC.
+    # (unspecified scopes become none): checkout, Pages deployment, OIDC.
     permissions:
       contents: read
       pages: write
@@ -597,30 +941,26 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    # One deployment at a time, without cancelling an in-progress deploy.
     concurrency:
+      # One deployment at a time, without cancelling an in-progress deploy.
       group: pages
       cancel-in-progress: false
     steps:
-      # No submodules: the web build only needs the Dart package sources
-      # and the wasm module comes from the `web` artifact.
+      # No submodules: the web build only needs the Dart package sources;
+      # the wasm module comes from the cached web products.
       - uses: actions/checkout@v5
 
-      - name: Download web artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: web
-          path: build/out
-          merge-multiple: true
+      - uses: ./.github/actions/toolchain-env
 
-      # The ubuntu host's native library for the prepare_web.sh build
-      # hooks (see the needs comment); unused by the web build itself.
-      - name: Download linux-x64 artifact
-        uses: actions/download-artifact@v4
+      - uses: ./.github/actions/native-products
         with:
-          name: linux-x64
-          path: build/out
-          merge-multiple: true
+          web: true
+          export-key: ${{ needs.plan.outputs.export_key }}
+
+      - uses: ./.github/actions/native-products
+        with:
+          target: linux-x64
+          native-key: ${{ needs.plan.outputs.native_key }}
 
       # The models ship same-origin with the site (the upstream release
       # has no CORS); the cache avoids re-downloading ~96 MB per deploy.
@@ -635,9 +975,16 @@ jobs:
         working-directory: example
         run: tool/fetch_models.sh
 
+      - name: Cache pub cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'example/pubspec.lock') }}
+
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.47.8
+          flutter-version: ${{ env.MECARI_FLUTTER_VERSION }}
+          cache: true
 
       - name: Build the Pages site (example/build/web)
         working-directory: example

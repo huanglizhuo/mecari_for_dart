@@ -11,6 +11,12 @@
 # exports only _mecari_*: compile-time hidden visibility plus the linker's
 # -exported_symbols_list and -dead_strip. Install name @rpath/libmecari_...dylib
 # so the consumer (Dart FFI / smoke test) resolves it via its own rpath.
+#
+# Env switches (T23):
+#   MECARI_CCACHE=1     compile through ccache (CCACHE_DIR=.cache/ccache/
+#                       <target>; unset = exactly the old behavior)
+#   MECARI_BUILD_JOBS   ninja parallelism (default: the machine's core
+#                       count; was a hardcoded 8 before T23)
 
 set -euo pipefail
 
@@ -83,8 +89,31 @@ fi
 SHARED_LF="-Wl,-dead_strip -Wl,-exported_symbols_list,$EXPORTS -Wl,-install_name,@rpath/libmecari_for_dart.dylib"
 EXE_LF="-Wl,-dead_strip"
 
+# T23: ccache launcher. CCACHE_BASEDIR rewrites the repo path to a
+# relative one, so CI runners and local checkouts share cache entries;
+# CCACHE_COMPILERCHECK=content survives the differing compiler paths.
+CCACHE_ARGS=""
+if [ "${MECARI_CCACHE:-0}" = "1" ]; then
+  command -v ccache >/dev/null 2>&1 || {
+    echo "build_apple.sh: MECARI_CCACHE=1 but ccache is not on PATH" >&2
+    exit 1
+  }
+  export CCACHE_DIR="$ROOT/.cache/ccache/$TARGET"
+  export CCACHE_BASEDIR="$ROOT"
+  export CCACHE_NOHASHDIR=true
+  export CCACHE_COMPILERCHECK=content
+  export CCACHE_MAXSIZE=400M
+  CCACHE_ARGS="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+  echo "--- ccache stats (before) ---"
+  ccache -s
+fi
+
+# Default parallelism: the machine's core count (sysctl; Apple targets
+# only ever build on macOS hosts).
+JOBS="${MECARI_BUILD_JOBS:-$(sysctl -n hw.ncpu)}"
+
 START="$(date +%s)"
-# shellcheck disable=SC2086 # EXTRA_ARGS is deliberately word-split
+# shellcheck disable=SC2086 # EXTRA_ARGS and CCACHE_ARGS are deliberately word-split
 cmake -S "$EXPORT" -B "$BUILD_DIR" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=/usr/bin/clang \
@@ -93,11 +122,17 @@ cmake -S "$EXPORT" -B "$BUILD_DIR" -G Ninja \
   -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" \
   $EXTRA_ARGS \
   -DCMAKE_SHARED_LINKER_FLAGS="$SHARED_LF" \
-  -DCMAKE_EXE_LINKER_FLAGS="$EXE_LF"
+  -DCMAKE_EXE_LINKER_FLAGS="$EXE_LF" \
+  $CCACHE_ARGS
 
-cmake --build "$BUILD_DIR" --parallel 8
+cmake --build "$BUILD_DIR" --parallel "$JOBS"
 
 cp "$BUILD_DIR/libmecari_for_dart.dylib" "$OUT"
 strip -x "$OUT"
+
+if [ "${MECARI_CCACHE:-0}" = "1" ]; then
+  echo "--- ccache stats (after) ---"
+  ccache -s
+fi
 
 echo "build_apple.sh: $OUT ($(wc -c < "$OUT" | tr -d ' ') bytes, $(( $(date +%s) - START ))s)"

@@ -1,0 +1,30 @@
+# T23: plan-job cache existence probe. Wraps actions/cache/restore with
+# lookup-only: true (the service is only asked whether the exact key
+# exists; nothing is downloaded, so the path input of the wrapped action
+# is irrelevant and hardcoded). Exposes cache-hit ('true' on an exact
+# key match) as the composite output.
+
+name: probe cache
+description: >-
+  Check (without downloading) whether an actions/cache entry with the
+  exact key exists; outputs cache-hit.
+
+inputs:
+  key:
+    description: Exact cache key to look up.
+    required: true
+
+outputs:
+  cache-hit:
+    description: "'true' when a cache entry with the exact key exists."
+    value: ${{ steps.probe.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - id: probe
+      uses: actions/cache/restore@v4
+      with:
+        path: build/out
+        key: ${{ inputs.key }}
+        lookup-only: true
