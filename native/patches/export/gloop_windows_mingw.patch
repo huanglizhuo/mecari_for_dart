@@ -215,3 +215,29 @@
      }
    }
  
+--- a/src/external/gloop+/gloop/base/proc_maps.h
++++ b/src/external/gloop+/gloop/base/proc_maps.h
+@@ -32,7 +32,9 @@
+ #ifdef _WIN32
+ // clang-format off
+ #include <windows.h>  // NOLINT: Must come before TlHelp32.h
+-#include <TlHelp32.h>
++#include <tlhelp32.h>  // mecari_for_dart (T14): llvm-mingw ships the
++                       // header in lowercase; the uppercase include only
++                       // compiled on case-insensitive filesystems.
+ // clang-format on
+ #endif
+ 
+
+--- a/src/external/gloop+/gloop/base/sysinfo.h
++++ b/src/external/gloop+/gloop/base/sysinfo.h
+@@ -40,7 +40,8 @@
+ #if defined _WIN32
+ // clang-format off
+ #include <windows.h>  // Must come before TlHelp32.h
+-#include <TlHelp32.h>  // for CreateToolhelp32Snapshot
++#include <tlhelp32.h>  // for CreateToolhelp32Snapshot (mecari_for_dart T14:
++                       // llvm-mingw ships the header in lowercase)
+ // clang-format on
+ #else
+ #include <sys/types.h>

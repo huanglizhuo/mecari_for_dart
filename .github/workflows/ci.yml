@@ -82,27 +82,29 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/bazel-cache
-          key: bazel-${{ steps.sub.outputs.sha }}-${{ hashFiles('native/**') }}
+          key: bazel-${{ runner.os }}-${{ runner.arch }}-${{ steps.sub.outputs.sha }}-${{ hashFiles('native/**') }}
           restore-keys: |
-            bazel-${{ steps.sub.outputs.sha }}-
-            bazel-
+            bazel-${{ runner.os }}-${{ runner.arch }}-${{ steps.sub.outputs.sha }}-
+            bazel-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Restore Bazel cache into the Docker volume
         if: runner.environment != 'self-hosted'
         run: native/scripts/bazel_cache.sh restore
 
       - name: Cache pinned build tools
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: .cache/tools
-          key: tools-${{ runner.arch }}-${{ hashFiles('native/scripts/fetch_tools.sh') }}
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/scripts/fetch_tools.sh') }}
 
       - name: Cache mecari models
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: .cache/models
-          key: models-${{ runner.os }}-${{ hashFiles('tool/download_models.sh') }}
-          restore-keys: models-${{ runner.os }}-
+          key: models-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/download_models.sh') }}
+          restore-keys: models-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Export the Bazel compile closure
         run: native/scripts/export.sh
@@ -155,17 +157,19 @@ jobs:
           path: build/export
 
       - name: Cache pinned build tools
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: .cache/tools
-          key: tools-${{ runner.arch }}-${{ hashFiles('native/scripts/fetch_tools.sh') }}
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/scripts/fetch_tools.sh') }}
 
       - name: Cache mecari models
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: .cache/models
-          key: models-${{ runner.os }}-${{ hashFiles('tool/download_models.sh') }}
-          restore-keys: models-${{ runner.os }}-
+          key: models-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/download_models.sh') }}
+          restore-keys: models-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build (native architecture, no emulation)
         run: native/scripts/build_linux.sh ${{ matrix.target }}
@@ -193,14 +197,16 @@ jobs:
           name: export
           path: build/export
 
-      # The self-hosted macOS runner uses the machine's NDK at
-      # ~/Library/Android/sdk/ndk/28.2.13676358 (build_android.sh's default).
-      - name: Set up NDK 28.2
+      # r28c is the release alias of NDK 28.2.13676358 (setup-ndk 404s on
+      # the full version number). The self-hosted macOS runner uses the
+      # machine's NDK at ~/Library/Android/sdk/ndk/28.2.13676358
+      # (build_android.sh's default).
+      - name: Set up NDK r28c (28.2.13676358)
         if: runner.environment != 'self-hosted'
         uses: nttld/setup-ndk@v1
         id: ndk
         with:
-          ndk-version: 28.2.13676358
+          ndk-version: r28c
 
       - name: Build android-arm64 and android-x64
         run: |
@@ -231,10 +237,11 @@ jobs:
           path: build/export
 
       - name: Cache llvm-mingw toolchain
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: .cache/toolchains
-          key: toolchains-${{ runner.os }}-${{ hashFiles('native/scripts/fetch_llvm_mingw.sh') }}
+          key: toolchains-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/scripts/fetch_llvm_mingw.sh') }}
 
       - name: Cross-compile windows-x64
         run: native/scripts/build_windows.sh
@@ -276,11 +283,12 @@ jobs:
           path: build/cmake-windows-x64
 
       - name: Cache mecari models
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: .cache/models
-          key: models-${{ runner.os }}-${{ hashFiles('tool/download_models.sh') }}
-          restore-keys: models-${{ runner.os }}-
+          key: models-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/download_models.sh') }}
+          restore-keys: models-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Download models
         shell: bash
@@ -318,7 +326,14 @@ jobs:
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
           xcodebuild -version
-          echo | clang++ -dM -E -x c++ - -std=c++20 | grep '#define _LIBCPP_VERSION'
+          # _LIBCPP_VERSION is only defined once a libc++ header is
+          # included (empty input defines nothing); <version> is the
+          # canonical umbrella. AGENTS.md requires libc++ >= 22 (220000).
+          v="$(echo '#include <version>' | xcrun clang++ -dM -E -x c++ - -std=c++20 \
+                | sed -n 's/^#define _LIBCPP_VERSION //p')"
+          echo "_LIBCPP_VERSION=$v"
+          [ -n "$v" ] && [ "$v" -ge 220000 ] || { \
+            echo "error: libc++ < 22 (Xcode >= 27 required, see AGENTS.md)" >&2; exit 1; }
 
       - name: Download export artifact
         uses: actions/download-artifact@v4
@@ -327,11 +342,12 @@ jobs:
           path: build/export
 
       - name: Cache mecari models
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: .cache/models
-          key: models-${{ runner.os }}-${{ hashFiles('tool/download_models.sh') }}
-          restore-keys: models-${{ runner.os }}-
+          key: models-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/download_models.sh') }}
+          restore-keys: models-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Download models
         run: tool/download_models.sh
@@ -378,11 +394,12 @@ jobs:
           merge-multiple: true
 
       - name: Cache mecari models
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: .cache/models
-          key: models-${{ runner.os }}-${{ hashFiles('tool/download_models.sh') }}
-          restore-keys: models-${{ runner.os }}-
+          key: models-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tool/download_models.sh') }}
+          restore-keys: models-${{ runner.os }}-${{ runner.arch }}-
 
       - uses: dart-lang/setup-dart@v1
         if: runner.environment != 'self-hosted'
