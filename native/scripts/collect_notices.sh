@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+# T15: regenerate THIRD_PARTY_NOTICES at the repository root.
+#
+# THIRD_PARTY_NOTICES lists every third-party component that is compiled into
+# the prebuilt artifacts (libmecari_for_dart.{dylib,so,dll} and
+# mecari_for_dart.{js,wasm}) together with the full license texts. The
+# component set is the source tree exported by native/scripts/export.sh
+# (build/export/src) plus the statically linked toolchain runtimes.
+#
+# License texts are taken verbatim from:
+#   * the Bazel external repositories in the Docker cache volume — these hold
+#     exactly the versions/commits pinned by third_party/mecari/MODULE.bazel
+#     (read through native/scripts/bazel_sh.sh; requires Docker);
+#   * the llvm-mingw toolchain in .cache/toolchains/ (LLVM license and the
+#     mingw-w64 runtime/winpthreads notices for the Windows DLL);
+#   * the musl COPYRIGHT file, embedded below verbatim from
+#     https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT (musl is statically
+#     linked into the wasm by Emscripten; it is not a Bazel external repo).
+#
+# Usage: native/scripts/collect_notices.sh   (writes ./THIRD_PARTY_NOTICES)
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+OUT="$ROOT/THIRD_PARTY_NOTICES"
+WORK="$ROOT/build/notices"
+
+# ---------------------------------------------------------------------------
+# 1. Materialize the license files.
+# ---------------------------------------------------------------------------
+
+mkdir -p "$WORK"
+
+# License files of the Bazel external repositories (one docker run). The
+# output base is resolved by globbing (assignment would suppress glob
+# expansion); the first match that holds the external repos wins.
+"$ROOT/native/scripts/bazel_sh.sh" '
+OB=""
+for d in /root/.cache/bazel/_bazel_root/*/external; do
+  if [ -d "$d/abseil-cpp+" ]; then OB="$d"; break; fi
+done
+[ -n "$OB" ] || { echo "no Bazel output base with external repos found" >&2; exit 1; }
+cp "$OB"/abseil-cpp+/LICENSE /work/build/notices/abseil-cpp-LICENSE
+cp "$OB"/flatbuffers+/LICENSE /work/build/notices/flatbuffers-LICENSE
+cp "$OB"/gloop+/LICENSE /work/build/notices/gloop-LICENSE
+cp "$OB"/googleapis+/LICENSE /work/build/notices/googleapis-LICENSE
+cp "$OB"/googletest+/LICENSE /work/build/notices/googletest-LICENSE
+cp "$OB"/icu+/LICENSE /work/build/notices/icu-LICENSE
+cp "$OB"/libunibreak+/LICENCE /work/build/notices/libunibreak-LICENCE
+cp "$OB"/marisa-trie+/COPYING.md /work/build/notices/marisa-trie-COPYING.md
+cp "$OB"/protobuf+/LICENSE /work/build/notices/protobuf-LICENSE
+cp "$OB"/re2+/LICENSE /work/build/notices/re2-LICENSE
+cp "$OB"/rules_cc+/LICENSE /work/build/notices/rules_cc-LICENSE
+cp "$OB"/subako_nlp+/LICENSE /work/build/notices/subako_nlp-LICENSE
+cp "$OB"/tcmalloc+/LICENSE /work/build/notices/tcmalloc-LICENSE
+cp "$OB"/xxhash+/LICENSE /work/build/notices/xxhash-LICENSE
+cp "$OB"/xz+/COPYING /work/build/notices/xz-COPYING
+cp "$OB"/zlib+/LICENSE /work/build/notices/zlib-LICENSE
+echo collect_notices.sh: copied Bazel external license files
+'
+
+# The upstream mecari license (submodule; identical Apache-2.0 text, but the
+# notice should be the file of the exact pin, not a BCR copy).
+cp "$ROOT/third_party/mecari/LICENSE" "$WORK/mecari-LICENSE"
+
+# llvm-mingw (Windows DLL runtime): LLVM project license + mingw-w64 notices.
+MINGW_DIR="$(echo "$ROOT"/.cache/toolchains/llvm-mingw-*-ucrt-*)"
+if [ -f "$MINGW_DIR/LICENSE.TXT" ]; then
+  cp "$MINGW_DIR/LICENSE.TXT" "$WORK/llvm-LICENSE.TXT"
+  cp "$MINGW_DIR/x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt" \
+    "$WORK/mingw-w64-runtime-COPYING.txt"
+  cp "$MINGW_DIR/x86_64-w64-mingw32/share/mingw32/COPYING.winpthreads.txt" \
+    "$WORK/mingw-w64-winpthreads-COPYING.txt"
+else
+  echo "collect_notices.sh: warning: $MINGW_DIR not found;" \
+       "the Windows runtime sections will be missing" >&2
+fi
+
+# ---------------------------------------------------------------------------
+# 2. Assemble THIRD_PARTY_NOTICES.
+# ---------------------------------------------------------------------------
+
+append() { cat "$1" >> "$OUT"; }
+rule() { printf '\n----8<---- %s ----8<----\n\n' "$1" >> "$OUT"; }
+
+{
+  cat <<'HEADER'
+# Third-party notices for `mecari_for_dart`
+
+`mecari_for_dart` is licensed under the Apache License 2.0 (see `LICENSE`).
+The prebuilt binaries distributed with the package —
+`libmecari_for_dart.dylib` (macOS/iOS), `libmecari_for_dart.so`
+(Android/Linux), `libmecari_for_dart.dll` (Windows) and
+`mecari_for_dart.wasm` (web, with its `mecari_for_dart.js` ES-module loader) —
+are compiled from the first-party sources of this repository plus the
+third-party components listed below. Every component that contributes code or
+data to the binaries is listed; the source of truth is the exported source
+tree `build/export/src` (regenerate with `native/scripts/export.sh`), whose
+contents exactly follow the dependency pins in
+`third_party/mecari/MODULE.bazel` (upstream google/mecari at commit
+`994d38ee`, tag `models-20261212`).
+
+This file is generated by `native/scripts/collect_notices.sh`; license texts
+are reproduced verbatim from the component sources.
+
+## 1. Components compiled into the artifacts
+
+The versions/commits are the pins from `third_party/mecari/MODULE.bazel`
+(the `bazel_dep` version, or the `git_override` commit where upstream pins
+one). All of these are statically linked into every prebuilt library and into
+the wasm.
+
+| Component | Version / commit | License | In the export tree |
+|---|---|---|---|
+| mecari (google/mecari) | 994d38ee (tag `models-20261212`) | Apache-2.0 | `src/main/mecari`, generated code in `src/gen/mecari` |
+| abseil-cpp | e92c357f19dfd9c2390d388aaa98e72adb2abac0 | Apache-2.0 | `src/external/abseil-cpp+` |
+| gloop | c26a6fedb616e9660113d83fdb9c7e0cf7f34d89 (module 20261006.0) | Apache-2.0 | `src/external/gloop+` |
+| subako-nlp | dd8a8503b89a698cacf761ce489f62c8655f1676 | Apache-2.0 | `src/external/subako_nlp+` |
+| tcmalloc | d2d40a163c32a1667a125cac232c187febc31ba5 | Apache-2.0 | `src/external/tcmalloc+` |
+| googleapis (`google.rpc.Status` proto, compiled generated code) | BCR 0.0.0-20260716-3e4ab771 | Apache-2.0 | `src/gen/external/googleapis+` |
+| rules_cc (`cc/runfiles`) | 0.2.26 | Apache-2.0 | `src/external/rules_cc+` |
+| protobuf | 36.0 (BCR 36.0.bcr.1) | BSD-3-Clause | `src/external/protobuf+` and generated code in `src/gen/external/protobuf+` |
+| flatbuffers | 25.12.19 (BCR 25.12.19.bcr.1) | Apache-2.0 | `src/external/flatbuffers+` |
+| re2 | 2025-11-05 (BCR 2025-11-05.bcr.1) | BSD-3-Clause | `src/external/re2+` |
+| ICU (code and embedded data slice) | 78.2 (BCR 78.2.bcr.3) | Unicode License v3 | `src/external/icu+`; the data slice is embedded as generated code (`src/gen/mecari/web_demo/mecari_icu_wasm_data.h`) |
+| marisa-trie | 0.3.1 (BCR 0.3.1.bcr.2) | BSD-2-Clause OR LGPL-2.1-or-later | `src/external/marisa-trie+` |
+| libunibreak | 8.0 | zlib/libpng-style permissive | `src/external/libunibreak+` |
+| xxhash | 0.8.3 (BCR 0.8.3.bcr.1) | BSD-2-Clause | `src/external/xxhash+` |
+| xz / liblzma | 5.4.5 (BCR 5.4.5.bcr.9) | public domain (XZ Utils license) | `src/external/xz+` |
+| zlib | 1.3.2 | zlib license | `src/external/zlib+` |
+
+Notes:
+
+* **googletest** (1.18.0, BCR 1.18.0.bcr.1, BSD-3-Clause) is present in the
+  export tree (`src/external/googletest+`) but only as compile-time include
+  paths; no googletest code is compiled into or linked with the artifacts.
+  Its license is reproduced below for completeness.
+* The **mecari models** (`mecari_*.bin.xz`, `mecari_pron_aligner.bin`,
+  `mecari_foreign_to_kana.bin`) are data files from the upstream
+  [models-20261212 release](https://github.com/google/mecari/releases/tag/models-20261212)
+  and are *not* part of the binaries; they follow google/mecari's licensing
+  (Apache-2.0).
+
+## 2. Toolchain runtimes statically linked into the artifacts
+
+These components are not part of the exported source tree; they are C/C++
+runtime libraries that the build toolchains link statically into the
+artifacts (Apple platforms link the system libc++ dynamically instead).
+
+| Component | Artifact | Version | License |
+|---|---|---|---|
+| libc++ / libc++abi | Android `.so` | NDK r28c (28.2.13676358, LLVM 19) | Apache-2.0 WITH LLVM-exception |
+| libc++ / libc++abi / libunwind / compiler-rt builtins | Linux `.so` | LLVM 23.1.3 (upstream CI docker toolchain) | Apache-2.0 WITH LLVM-exception |
+| libc++ / libc++abi / libunwind / compiler-rt builtins | Windows `.dll` | LLVM 23.1.7 (llvm-mingw 20261202) | Apache-2.0 WITH LLVM-exception |
+| mingw-w64 CRT, winpthreads | Windows `.dll` | mingw-w64 from llvm-mingw 20261202 | MinGW-w64 runtime license / winpthreads license |
+| libc++ (Emscripten port) | web `.wasm` | Emscripten 5.0.4 (LLVM) | Apache-2.0 WITH LLVM-exception |
+| musl libc | web `.wasm` | musl (Emscripten 5.0.4) | MIT |
+
+## 3. License texts
+
+License texts that are byte-identical across components are reproduced once,
+with the components they apply to listed in the heading. The Apache-2.0
+files of the components below differ only in trailing whitespace and an
+http/https URL spelling; the text is the standard Apache License 2.0.
+HEADER
+} > "$OUT"
+
+rule "Apache License 2.0 — mecari, abseil-cpp, gloop, subako-nlp, tcmalloc, googleapis, rules_cc, flatbuffers (text: third_party/mecari/LICENSE)"
+append "$WORK/mecari-LICENSE"
+
+rule "Apache License 2.0 with LLVM Exceptions — libc++/libc++abi/libunwind/compiler-rt on Android, Linux and Windows; libc++ in the wasm (text: llvm-mingw 20261202 LICENSE.TXT)"
+if [ -f "$WORK/llvm-LICENSE.TXT" ]; then append "$WORK/llvm-LICENSE.TXT"; else echo "(missing — run native/scripts/fetch_llvm_mingw.sh first)" >> "$OUT"; fi
+
+rule "Unicode License v3 — ICU 78.2 code and the embedded ICU data slice (text: @icu external repo LICENSE)"
+append "$WORK/icu-LICENSE"
+
+rule "BSD 3-Clause — protobuf 36.0 (text: @protobuf external repo LICENSE)"
+append "$WORK/protobuf-LICENSE"
+
+rule "BSD 3-Clause — re2 2025-11-05 (text: @re2 external repo LICENSE)"
+append "$WORK/re2-LICENSE"
+
+rule "BSD 3-Clause — googletest 1.18.0, headers only, no code linked (text: @googletest external repo LICENSE)"
+append "$WORK/googletest-LICENSE"
+
+rule "BSD 2-Clause — xxhash 0.8.3 (text: @xxhash external repo LICENSE)"
+append "$WORK/xxhash-LICENSE"
+
+rule "marisa-trie 0.3.1 — BSD-2-Clause OR LGPL-2.1-or-later, full COPYING.md (text: @marisa-trie external repo COPYING.md)"
+append "$WORK/marisa-trie-COPYING.md"
+
+rule "zlib license — zlib 1.3.2 (text: @zlib external repo LICENSE)"
+append "$WORK/zlib-LICENSE"
+
+rule "zlib/libpng-style permissive license — libunibreak 8.0 (text: @libunibreak external repo LICENCE)"
+append "$WORK/libunibreak-LICENCE"
+
+rule "XZ Utils licensing (liblzma is in the public domain) — xz 5.4.5 (text: @xz external repo COPYING)"
+append "$WORK/xz-COPYING"
+
+rule "MinGW-w64 runtime license — mingw-w64 CRT statically linked into the Windows DLL (text: llvm-mingw 20261202 COPYING.MinGW-w64-runtime.txt)"
+if [ -f "$WORK/mingw-w64-runtime-COPYING.txt" ]; then append "$WORK/mingw-w64-runtime-COPYING.txt"; else echo "(missing — run native/scripts/fetch_llvm_mingw.sh first)" >> "$OUT"; fi
+
+rule "MinGW-w64 winpthreads license — winpthreads statically linked into the Windows DLL (text: llvm-mingw 20261202 COPYING.winpthreads.txt)"
+if [ -f "$WORK/mingw-w64-winpthreads-COPYING.txt" ]; then append "$WORK/mingw-w64-winpthreads-COPYING.txt"; else echo "(missing — run native/scripts/fetch_llvm_mingw.sh first)" >> "$OUT"; fi
+
+rule "MIT — musl libc, statically linked into the wasm by Emscripten (text: https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT)"
+cat >> "$OUT" <<'MUSL'
+musl as a whole is licensed under the following standard MIT license:
+
+----------------------------------------------------------------------
+Copyright © 2005-2020 Rich Felker, et al.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+----------------------------------------------------------------------
+
+Portions of musl are derived from third-party works under permissive
+terms compatible with this license; the full COPYRIGHT file with the
+contributor and derivation lists is at
+https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT.
+MUSL
+
+echo "collect_notices.sh: wrote $OUT ($(wc -c < "$OUT" | tr -d ' ') bytes)"

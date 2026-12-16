@@ -7,8 +7,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mecari_example/ruby/ruby_model.dart';
 
 const Set<String> _smallYoon = {
-  'ゃ', 'ゅ', 'ょ', 'ぁ', 'ぃ', 'ぅ', 'ぇ', 'ぉ',
-  'ャ', 'ュ', 'ョ', 'ァ', 'ィ', 'ゥ', 'ェ', 'ォ',
+  'ゃ',
+  'ゅ',
+  'ょ',
+  'ぁ',
+  'ぃ',
+  'ぅ',
+  'ぇ',
+  'ぉ',
+  'ャ',
+  'ュ',
+  'ョ',
+  'ァ',
+  'ィ',
+  'ゥ',
+  'ェ',
+  'ォ',
 };
 
 List<String> _simpleSplitMoras(String pron) {
@@ -89,10 +103,18 @@ class _FineProvider extends _FakeProvider {
       return fine
           ? const [
               RubyAlignedSpan(text: '東', pronunciation: 'とう', isTrivial: false),
-              RubyAlignedSpan(text: '京', pronunciation: 'きょう', isTrivial: false),
+              RubyAlignedSpan(
+                text: '京',
+                pronunciation: 'きょう',
+                isTrivial: false,
+              ),
             ]
           : const [
-              RubyAlignedSpan(text: '東京', pronunciation: 'とうきょう', isTrivial: false),
+              RubyAlignedSpan(
+                text: '東京',
+                pronunciation: 'とうきょう',
+                isTrivial: false,
+              ),
             ];
     }
     if (key == '今日|きょう') {
@@ -152,7 +174,11 @@ class _FineProvider extends _FakeProvider {
               ),
             ]
           : const [
-              RubyAlignedSpan(text: '有機', pronunciation: 'ゆうき', isTrivial: false),
+              RubyAlignedSpan(
+                text: '有機',
+                pronunciation: 'ゆうき',
+                isTrivial: false,
+              ),
               RubyAlignedSpan(
                 text: 'EL',
                 pronunciation: 'いーえる',
@@ -193,8 +219,12 @@ RubyFlow _render(
   RubyAlignmentProvider provider, {
   RubyRenderConfig config = _defaultConfig,
   String trailingWhitespace = '',
-}) =>
-    renderRubyTokens(tokens, config, provider, trailingWhitespace: trailingWhitespace);
+}) => renderRubyTokens(
+  tokens,
+  config,
+  provider,
+  trailingWhitespace: trailingWhitespace,
+);
 
 String _plain(RubyFlow flow) => rubyFlowToPlainText(flow);
 
@@ -309,11 +339,9 @@ void main() {
 
   test('formats pauses as symbols or verbatim when selected', () {
     final tokens = [
-      _token(
-        '<img src=x onerror=alert(1)>',
-        [_part('sil-s')],
-        leadingWhitespace: ' \n ',
-      ),
+      _token('<img src=x onerror=alert(1)>', [
+        _part('sil-s'),
+      ], leadingWhitespace: ' \n '),
     ];
     final provider = _FakeProvider({});
 
@@ -342,10 +370,9 @@ void main() {
 
   test('omits ∅ empty pronunciations, even with pitch enabled', () {
     final tokens = [
-      _token(
-        'ジャン',
-        [_part('じゃん', hasAccent: true, phraseStart: true, accentType: 1)],
-      ),
+      _token('ジャン', [
+        _part('じゃん', hasAccent: true, phraseStart: true, accentType: 1),
+      ]),
       _token('＝', [_part('∅', hasAccent: true, phraseStart: true)]),
       _token(
         '１ー２',
@@ -386,10 +413,7 @@ void main() {
     ];
     final provider = _FakeProvider({});
 
-    for (final mode in [
-      RubyPronCompareMode.strict,
-      RubyPronCompareMode.all,
-    ]) {
+    for (final mode in [RubyPronCompareMode.strict, RubyPronCompareMode.all]) {
       final flow = _render(
         tokens,
         provider,
@@ -409,10 +433,9 @@ void main() {
 
   test('renders pitch markers on moras without inner annotations', () {
     final tokens = [
-      _token(
-        'ビール',
-        [_part('びーる', hasAccent: true, phraseStart: true, accentType: 1)],
-      ),
+      _token('ビール', [
+        _part('びーる', hasAccent: true, phraseStart: true, accentType: 1),
+      ]),
     ];
     final provider = _FakeProvider({
       'ビール|びーる': const [
@@ -474,12 +497,7 @@ void main() {
           _run('が'),
           _run('つ'),
         ]),
-        _seg('１日', [
-          _run('つ'),
-          _run('い'),
-          _run('た'),
-          _run('ち', dp: true),
-        ]),
+        _seg('１日', [_run('つ'), _run('い'), _run('た'), _run('ち', dp: true)]),
         _seg('祝日', [_run('しゅくじつ')]),
       ]);
       expect(_plain(annotated), '３月(^さ!んがつ)１日(ついたち!)祝日(しゅくじつ)');
@@ -500,91 +518,86 @@ void main() {
     },
   );
 
-  test(
-    'katakanizes foreign-script ruby while keeping Japanese and '
-    'semiotics in hiragana',
-    () {
-      final tokens = [
-        _token(
-          'Google',
-          [
-            _part(
-              'ぐーぐる',
-              hasAccent: true,
-              phraseStart: true,
-              accentType: 1,
-              isForeignScript: true,
-            ),
-          ],
+  test('katakanizes foreign-script ruby while keeping Japanese and '
+      'semiotics in hiragana', () {
+    final tokens = [
+      _token('Google', [
+        _part(
+          'ぐーぐる',
+          hasAccent: true,
+          phraseStart: true,
+          accentType: 1,
+          isForeignScript: true,
         ),
-        _token(
-          'Shake',
-          [
-            _part(
-              'しぇいく',
-              hasAccent: true,
-              phraseStart: true,
-              accentType: 1,
-              isForeignScript: true,
-            ),
-          ],
-          leadingWhitespace: ' ',
+      ]),
+      _token('Shake', [
+        _part(
+          'しぇいく',
+          hasAccent: true,
+          phraseStart: true,
+          accentType: 1,
+          isForeignScript: true,
         ),
-        _token('Tシャツ', [_part('てぃーしゃつ')], leadingWhitespace: ' '),
-        _token(
-          '10:30 AM',
-          [_part('ごぜん'), _part('じゅうじ'), _part('さんじゅっぷん')],
-          leadingWhitespace: ' ',
-          isSemiotic: true,
+      ], leadingWhitespace: ' '),
+      _token('Tシャツ', [_part('てぃーしゃつ')], leadingWhitespace: ' '),
+      _token(
+        '10:30 AM',
+        [_part('ごぜん'), _part('じゅうじ'), _part('さんじゅっぷん')],
+        leadingWhitespace: ' ',
+        isSemiotic: true,
+      ),
+      _token('東京', [_part('とうきょう')], leadingWhitespace: ' '),
+    ];
+    final provider = _FakeProvider({
+      'Google|ぐーぐる': const [
+        RubyAlignedSpan(
+          text: 'Google',
+          pronunciation: 'ぐーぐる',
+          isTrivial: false,
+          isForeignScript: true,
         ),
-        _token('東京', [_part('とうきょう')], leadingWhitespace: ' '),
-      ];
-      final provider = _FakeProvider({
-        'Google|ぐーぐる': const [
-          RubyAlignedSpan(
-            text: 'Google',
-            pronunciation: 'ぐーぐる',
-            isTrivial: false,
-            isForeignScript: true,
-          ),
-        ],
-        'Shake|しぇいく': const [
-          RubyAlignedSpan(
-            text: 'Shake',
-            pronunciation: 'しぇいく',
-            isTrivial: false,
-            isForeignScript: true,
-          ),
-        ],
-        'Tシャツ|てぃーしゃつ': const [
-          RubyAlignedSpan(
-            text: 'T',
-            pronunciation: 'てぃー',
-            isTrivial: false,
-            isForeignScript: true,
-          ),
-          RubyAlignedSpan(text: 'シャツ', pronunciation: 'しゃつ', isTrivial: true),
-        ],
-        '東京|とうきょう': const [
-          RubyAlignedSpan(text: '東京', pronunciation: 'とうきょう', isTrivial: false),
-        ],
-      });
+      ],
+      'Shake|しぇいく': const [
+        RubyAlignedSpan(
+          text: 'Shake',
+          pronunciation: 'しぇいく',
+          isTrivial: false,
+          isForeignScript: true,
+        ),
+      ],
+      'Tシャツ|てぃーしゃつ': const [
+        RubyAlignedSpan(
+          text: 'T',
+          pronunciation: 'てぃー',
+          isTrivial: false,
+          isForeignScript: true,
+        ),
+        RubyAlignedSpan(text: 'シャツ', pronunciation: 'しゃつ', isTrivial: true),
+      ],
+      '東京|とうきょう': const [
+        RubyAlignedSpan(text: '東京', pronunciation: 'とうきょう', isTrivial: false),
+      ],
+    });
 
-      expect(_plain(_render(tokens, provider)),
-          'Google(グーグル) Shake(シェイク) T(ティー)シャツ '
-          '10:30 AM(ごぜん じゅうじ さんじゅっぷん) 東京(とうきょう)');
+    expect(
+      _plain(_render(tokens, provider)),
+      'Google(グーグル) Shake(シェイク) T(ティー)シャツ '
+      '10:30 AM(ごぜん じゅうじ さんじゅっぷん) 東京(とうきょう)',
+    );
 
-      // With pitch (verifies Katakana digraph mora splitting on シェ).
-      expect(
-        _plain(_render(
+    // With pitch (verifies Katakana digraph mora splitting on シェ).
+    expect(
+      _plain(
+        _render(
           tokens,
           provider,
           config: const RubyRenderConfig(displayPitchAccents: true),
-        )),
-        'Google(^グ!ーグル) Shake(^シェ!イク) T(ティー)シャツ '
-        '10:30 AM(ごぜん じゅうじ さんじゅっぷん) 東京(とうきょう)');
-    },
-  );
+        ),
+      ),
+      'Google(^グ!ーグル) Shake(^シェ!イク) T(ティー)シャツ '
+      '10:30 AM(ごぜん じゅうじ さんじゅっぷん) 東京(とうきょう)',
+    );
+  });
 
   test('serializes newline-preserving plain text', () {
     final tokens = [
@@ -594,12 +607,7 @@ void main() {
         normalizedSurface: '3月',
         isSemiotic: true,
       ),
-      _token(
-        '１日',
-        [_part('ついたち')],
-        normalizedSurface: '1日',
-        isSemiotic: true,
-      ),
+      _token('１日', [_part('ついたち')], normalizedSurface: '1日', isSemiotic: true),
       _token('は', [_part('は')]),
       _token('晴れ', [_part('はれ')], leadingWhitespace: '\n\n'),
       _token('でした', [_part('でした')]),
@@ -628,11 +636,13 @@ void main() {
       '３月(さんがつ)１日(ついたち)は\n\n晴(は)れでした\n',
     );
     expect(
-      _plain(_render(
-        tokens,
-        provider,
-        config: const RubyRenderConfig(annotateSemiotics: false),
-      )),
+      _plain(
+        _render(
+          tokens,
+          provider,
+          config: const RubyRenderConfig(annotateSemiotics: false),
+        ),
+      ),
       '３月１日は\n\n晴(は)れでした',
     );
 
@@ -640,33 +650,29 @@ void main() {
     // surface text is kept verbatim (no HTML to escape here).
     final pitchTokens = [
       tokens[0],
-      _token(
-        '<a&"b">',
-        [_part('えー', isForeignScript: true)],
-        leadingWhitespace: ' ',
-      ),
+      _token('<a&"b">', [
+        _part('えー', isForeignScript: true),
+      ], leadingWhitespace: ' '),
     ];
     expect(
-      _plain(_render(
-        pitchTokens,
-        provider,
-        config: const RubyRenderConfig(displayPitchAccents: true),
-      )),
+      _plain(
+        _render(
+          pitchTokens,
+          provider,
+          config: const RubyRenderConfig(displayPitchAccents: true),
+        ),
+      ),
       '３月(^さ!んがつ) <a&"b">(エー)',
     );
   });
 
   test('accumulates subnode slices into one ruby per aligned span', () {
     final tokens = [
-      _token(
-        '㍿テスト',
-        [
-          _part('かぶしき', hasAccent: true, phraseStart: true),
-          _part('がいしゃ', hasAccent: true, accentType: 1),
-          _part('てすと', hasAccent: true, phraseStart: true, accentType: 1),
-        ],
-        normalizedSurface: '株式会社テスト',
-      ),
+      _token('㍿テスト', [
+        _part('かぶしき', hasAccent: true, phraseStart: true),
+        _part('がいしゃ', hasAccent: true, accentType: 1),
+        _part('てすと', hasAccent: true, phraseStart: true, accentType: 1),
+      ], normalizedSurface: '株式会社テスト'),
     ];
     final provider = _FakeProvider({
       '株式会社テスト|かぶしきがいしゃてすと': const [
@@ -739,69 +745,83 @@ void main() {
 
     // Strict + fine-grained (default): jukujikun grouped, multi-kanji split.
     expect(
-      _plain(_render(
-        sentence,
-        provider,
-        config: const RubyRenderConfig(fineGrained: true),
-      )),
+      _plain(
+        _render(
+          sentence,
+          provider,
+          config: const RubyRenderConfig(fineGrained: true),
+        ),
+      ),
       '今日(きょう)東(とう)京(きょう)へ行(い)く',
     );
     // Strict + coarse: multi-kanji grouped.
     expect(
-      _plain(_render(
-        sentence,
-        provider,
-        config: const RubyRenderConfig(fineGrained: false),
-      )),
+      _plain(
+        _render(
+          sentence,
+          provider,
+          config: const RubyRenderConfig(fineGrained: false),
+        ),
+      ),
       '今日(きょう)東京(とうきょう)へ行(い)く',
     );
     // Show all + fine-grained ON vs OFF.
     expect(
-      _plain(_render(
-        sentence,
-        provider,
-        config: const RubyRenderConfig(
-          pronCompareMode: RubyPronCompareMode.all,
-          fineGrained: true,
+      _plain(
+        _render(
+          sentence,
+          provider,
+          config: const RubyRenderConfig(
+            pronCompareMode: RubyPronCompareMode.all,
+            fineGrained: true,
+          ),
         ),
-      )),
+      ),
       '今日(きょう)東(とう)京(きょう)へ(へ)行(い)く(く)',
     );
     expect(
-      _plain(_render(
-        sentence,
-        provider,
-        config: const RubyRenderConfig(
-          pronCompareMode: RubyPronCompareMode.all,
-          fineGrained: false,
+      _plain(
+        _render(
+          sentence,
+          provider,
+          config: const RubyRenderConfig(
+            pronCompareMode: RubyPronCompareMode.all,
+            fineGrained: false,
+          ),
         ),
-      )),
+      ),
       '今日(きょう)東京(とうきょう)へ(へ)行く(いく)',
     );
 
     // Gパン in Show all: fine-grained keeps Katakana on G and Hiragana on
     // パン (per-span isForeignScript).
-    final gpan = [_token('Gパン', [_part('じーぱん', isForeignScript: false)])];
+    final gpan = [
+      _token('Gパン', [_part('じーぱん', isForeignScript: false)]),
+    ];
     expect(
-      _plain(_render(
-        gpan,
-        provider,
-        config: const RubyRenderConfig(
-          pronCompareMode: RubyPronCompareMode.all,
-          fineGrained: true,
+      _plain(
+        _render(
+          gpan,
+          provider,
+          config: const RubyRenderConfig(
+            pronCompareMode: RubyPronCompareMode.all,
+            fineGrained: true,
+          ),
         ),
-      )),
+      ),
       'G(ジー)パン(ぱん)',
     );
     expect(
-      _plain(_render(
-        gpan,
-        provider,
-        config: const RubyRenderConfig(
-          pronCompareMode: RubyPronCompareMode.all,
-          fineGrained: false,
+      _plain(
+        _render(
+          gpan,
+          provider,
+          config: const RubyRenderConfig(
+            pronCompareMode: RubyPronCompareMode.all,
+            fineGrained: false,
+          ),
         ),
-      )),
+      ),
       'Gパン(じーぱん)',
     );
 
@@ -831,19 +851,23 @@ void main() {
       ),
     ];
     expect(
-      _plain(_render(
-        symbols,
-        provider,
-        config: const RubyRenderConfig(fineGrained: true),
-      )),
+      _plain(
+        _render(
+          symbols,
+          provider,
+          config: const RubyRenderConfig(fineGrained: true),
+        ),
+      ),
       '有(ゆう)機(き)EL(イーエル) Ⓐ(エー) ㎞(キロメートル) ㎡(エム の に じょー)',
     );
     expect(
-      _plain(_render(
-        symbols,
-        provider,
-        config: const RubyRenderConfig(fineGrained: false),
-      )),
+      _plain(
+        _render(
+          symbols,
+          provider,
+          config: const RubyRenderConfig(fineGrained: false),
+        ),
+      ),
       '有機(ゆうき)EL(イーエル) Ⓐ(エー) ㎞(キロメートル) ㎡(エム の に じょー)',
     );
   });

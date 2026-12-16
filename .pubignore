@@ -1,0 +1,27 @@
+# .pubignore — files kept out of the published package. Same syntax as
+# .gitignore; patterns here take precedence over .gitignore.
+
+# Upstream sources (submodule) and native build machinery: the package
+# ships prebuilt binaries downloaded by the build hook instead.
+third_party/
+native/
+build/
+.cache/
+
+# Repository-internal docs and tooling.
+docs/
+.github/
+AGENTS.md
+
+# Dev-only scripts; tool/download_models.sh stays (README references it as
+# the scripted way to fetch the models).
+tool/*
+!tool/download_models.sh
+
+# Example app: heavy generated/bundled artifacts (gitignored as well; the
+# model files are fetched by example/tool/fetch_models.sh, the wasm by
+# example/tool/prepare_web.sh).
+example/assets/models/
+example/web/mecari_for_dart.js
+example/web/mecari_for_dart.wasm
+example/build/

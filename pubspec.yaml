@@ -4,6 +4,17 @@ description: >-
   backed by native builds of google/mecari.
 version: 0.1.0-dev.1
 repository: https://github.com/huanglizhuo/mecari_for_dart
+issue_tracker: https://github.com/huanglizhuo/mecari_for_dart/issues
+topics: [japanese, furigana, pitch-accent, ffi, nlp]
+
+# All six supported platforms (used by pub.dev tooling).
+platforms:
+  android:
+  ios:
+  linux:
+  macos:
+  web:
+  windows:
 
 environment:
   sdk: ^3.10.0
@@ -12,7 +23,7 @@ dependencies:
   # hook/build.dart: JSON protocol for build hooks.
   hooks: ^2.2.0
   # hook/build.dart: CodeAsset, OS, Architecture, DynamicLoadingBundled.
-  code_assets: ^1.2.0
+  code_assets: ^2.2.0
   # hook/build.dart + lib/src/web_setup.dart (bin/setup_web.dart): sha256
   # verification of downloaded prebuilt assets.
   crypto: ^3.0.6

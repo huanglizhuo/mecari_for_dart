@@ -1,0 +1,24 @@
+## 0.1.0-dev.1
+
+First prerelease. Dart/Flutter bindings for [google/mecari](https://github.com/google/mecari)
+(Japanese reading, pronunciation and pitch-accent predictor), built on the
+upstream revision `994d38ee` (tag `models-20261212`).
+
+- Prebuilt native libraries (downloaded and sha256-verified by the package
+  build hook, no CocoaPods/SPM/Gradle configuration):
+  - Android API 24+ (arm64, x64, 16 KB page aligned)
+  - iOS 15+ (arm64 device; arm64/x64 simulator)
+  - macOS 12+ (arm64, x64)
+  - Linux glibc 2.38+ (arm64, x64)
+  - Windows 10+ x64
+  - Web (wasm + JS ES module via `dart run mecari_for_dart:setup_web`)
+- `Mecari` engine API: `analyze` (readings/pronunciations/tenji, with pitch
+  accent), `loadModel`/`loadModelFile`/`loadModelById`,
+  `loadPronAligner`/`loadPronAlignerFile`, `alignToken`/`align`
+  (furigana alignment), and the utility functions `toKatakana`,
+  `splitMoras`, `countMoras`, `isSpecialPronunciation`, `isForeignScript`.
+- Model files are distributed by the upstream
+  [models-20261212 release](https://github.com/google/mecari/releases/tag/models-20261212)
+  and loaded by the app.
+- Example Flutter app (also the live web demo) with furigana and
+  pitch-accent rendering on all six platforms.

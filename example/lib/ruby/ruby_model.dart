@@ -329,7 +329,8 @@ class RubySegment {
   }
 
   @override
-  int get hashCode => Object.hash(base, ruby == null ? 0 : Object.hashAll(ruby!));
+  int get hashCode =>
+      Object.hash(base, ruby == null ? 0 : Object.hashAll(ruby!));
 
   @override
   String toString() {
@@ -366,8 +367,7 @@ class RubyRun {
   int get hashCode => Object.hash(text, phraseStart, downPitch);
 
   @override
-  String toString() =>
-      '${phraseStart ? '^' : ''}$text${downPitch ? '!' : ''}';
+  String toString() => '${phraseStart ? '^' : ''}$text${downPitch ? '!' : ''}';
 }
 
 /// The rendered ruby output of a token list: whitespace `String`s and
@@ -460,7 +460,8 @@ List<RubySegment> _wholeTextTokenSegments(
       continue;
     }
     final useKatakana =
-        !token.isSemiotic && (part.isForeignScript ?? wholeSpanIsForeign ?? false);
+        !token.isSemiotic &&
+        (part.isForeignScript ?? wholeSpanIsForeign ?? false);
     _AccentInfo? accent;
     if (config.displayPitchAccents && part.hasAccent) {
       accent = _AccentInfo(part.phraseStart ? 0 : null, part.accentType);
@@ -575,8 +576,7 @@ List<RubySegment> _textTokenSegments(
 
   while (true) {
     final pronPart = token.pronParts[subnodeI];
-    final availableSubnodePron =
-        pronPart.pronunciation.length - subnodePronPos;
+    final availableSubnodePron = pronPart.pronunciation.length - subnodePronPos;
     final sliceLen = remainingPron.length < availableSubnodePron
         ? remainingPron.length
         : availableSubnodePron;

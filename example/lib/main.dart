@@ -400,8 +400,9 @@ class _HomePageState extends State<HomePage> {
             Visibility(
               visible: isStrict,
               child: TextButton(
-                onPressed: () =>
-                    setState(() => _equivalencesExpanded = !_equivalencesExpanded),
+                onPressed: () => setState(
+                  () => _equivalencesExpanded = !_equivalencesExpanded,
+                ),
                 child: const Text('Equivalences'),
               ),
             ),
@@ -493,7 +494,10 @@ class _HomePageState extends State<HomePage> {
   Widget _equivCheck(String label, bool value, ValueChanged<bool?> onChanged) {
     return Row(
       mainAxisSize: MainAxisSize.min,
-      children: [Checkbox(value: value, onChanged: onChanged), Text(label)],
+      children: [
+        Checkbox(value: value, onChanged: onChanged),
+        Text(label),
+      ],
     );
   }
 }

@@ -64,8 +64,9 @@ final class _AnalysisHandle implements Finalizable {
 
   static final NativeFinalizer _finalizer = NativeFinalizer(
     Native.addressOf<
-      NativeFunction<Void Function(Pointer<bindings.MecariAnalysis>)>
-    >(bindings.mecari_analysis_free).cast(),
+          NativeFunction<Void Function(Pointer<bindings.MecariAnalysis>)>
+        >(bindings.mecari_analysis_free)
+        .cast(),
   );
 
   final Pointer<bindings.MecariAnalysis> _ptr;
@@ -81,8 +82,9 @@ final class MecariBackendFfi implements MecariBackend, Finalizable {
 
   static final NativeFinalizer _engineFinalizer = NativeFinalizer(
     Native.addressOf<
-      NativeFunction<Void Function(Pointer<bindings.MecariEngine>)>
-    >(bindings.mecari_engine_free).cast(),
+          NativeFunction<Void Function(Pointer<bindings.MecariEngine>)>
+        >(bindings.mecari_engine_free)
+        .cast(),
   );
 
   Pointer<bindings.MecariEngine>? _engine;
@@ -181,9 +183,7 @@ final class MecariBackendFfi implements MecariBackend, Finalizable {
   }
 
   @override
-  bool get hasPronAligner => bindings.mecari_engine_has_pron_aligner(
-    _engine!,
-  );
+  bool get hasPronAligner => bindings.mecari_engine_has_pron_aligner(_engine!);
 
   @override
   BackendAnalysis analyze(String modelId, String text) {
@@ -209,9 +209,7 @@ final class MecariBackendFfi implements MecariBackend, Finalizable {
         errorOut,
       );
       final handle = _AnalysisHandle(analysisOut.value);
-      final json = _takeString(
-        bindings.mecari_analysis_to_json(handle._ptr),
-      );
+      final json = _takeString(bindings.mecari_analysis_to_json(handle._ptr));
       return (handle: handle, json: json);
     });
   }
@@ -227,9 +225,7 @@ final class MecariBackendFfi implements MecariBackend, Finalizable {
     final engine = _engine!;
     final handle = analysisHandle as _AnalysisHandle;
     return using((arena) {
-      final pronPtr = pronunciation
-          .toNativeUtf8(allocator: arena)
-          .cast<Char>();
+      final pronPtr = pronunciation.toNativeUtf8(allocator: arena).cast<Char>();
       final jsonOut = arena<Pointer<Char>>();
       final errorOut = arena<Pointer<Char>>();
       _check(
@@ -254,9 +250,7 @@ final class MecariBackendFfi implements MecariBackend, Finalizable {
     final engine = _engine!;
     return using((arena) {
       final surfacePtr = surface.toNativeUtf8(allocator: arena).cast<Char>();
-      final pronPtr = pronunciation
-          .toNativeUtf8(allocator: arena)
-          .cast<Char>();
+      final pronPtr = pronunciation.toNativeUtf8(allocator: arena).cast<Char>();
       final jsonOut = arena<Pointer<Char>>();
       final errorOut = arena<Pointer<Char>>();
       _check(
