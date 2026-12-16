@@ -1,0 +1,19 @@
+--- a/src/external/marisa-trie+/lib/marisa/grimoire/io/mapper.cc
++++ b/src/external/marisa-trie+/lib/marisa/grimoire/io/mapper.cc
+@@ -1,4 +1,16 @@
++// mecari_for_dart (T17): PrefetchVirtualMemory / WIN32_MEMORY_RANGE_ENTRY
++// need _WIN32_WINNT >= 0x0602; mingw-w64 (via <sys/stat.h> -> _mingw.h)
++// defaults to 0x0601, so this must precede every mingw include below.
+ #if (defined _WIN32) || (defined _WIN64)
++ #ifndef _WIN32_WINNT
++ #define _WIN32_WINNT 0x0A00
++ #endif
++ #ifndef NOMINMAX
++ #define NOMINMAX
++ #endif
++#endif  // (defined _WIN32) || (defined _WIN64)
++
++#if (defined _WIN32) || (defined _WIN64)
+  #include <sys/stat.h>
+  #include <sys/types.h>
+  #include <windows.h>

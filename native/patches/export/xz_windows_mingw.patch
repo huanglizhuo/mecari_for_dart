@@ -1,0 +1,40 @@
+--- a/src/gen/external/xz+/_virtual_includes/lzma_src_liblzma_api/config.h
++++ b/src/gen/external/xz+/_virtual_includes/lzma_src_liblzma_api/config.h
+@@ -346,6 +346,17 @@
+ /* Define to 1 when using POSIX threads (pthreads). */
+ #define MYTHREAD_POSIX 1
+ 
++/* mecari_for_dart (T17): redirect the Linux configure selections on
++ * Windows/llvm-mingw: no NLS (mingw has no <libintl.h>), Windows threads
++ * instead of pthreads (mythread.h: MYTHREAD_VISTA; no sigset_t on mingw).
++ * The tuklib_cpucores (sched_getaffinity) / tuklib_physmem (sysconf)
++ * selections compile as-is on mingw-w64. */
++#if defined(_WIN32)
++#undef ENABLE_NLS
++#undef MYTHREAD_POSIX
++#define MYTHREAD_VISTA 1
++#endif
++
+ /* Define to 1 when using Windows Vista compatible threads. This uses features
+    that are not available on Windows XP. */
+ /* #undef MYTHREAD_VISTA */
+--- a/src/gen/external/xz+/src/liblzma/api/config.h
++++ b/src/gen/external/xz+/src/liblzma/api/config.h
+@@ -346,6 +346,17 @@
+ /* Define to 1 when using POSIX threads (pthreads). */
+ #define MYTHREAD_POSIX 1
+ 
++/* mecari_for_dart (T17): redirect the Linux configure selections on
++ * Windows/llvm-mingw: no NLS (mingw has no <libintl.h>), Windows threads
++ * instead of pthreads (mythread.h: MYTHREAD_VISTA; no sigset_t on mingw).
++ * The tuklib_cpucores (sched_getaffinity) / tuklib_physmem (sysconf)
++ * selections compile as-is on mingw-w64. */
++#if defined(_WIN32)
++#undef ENABLE_NLS
++#undef MYTHREAD_POSIX
++#define MYTHREAD_VISTA 1
++#endif
++
+ /* Define to 1 when using Windows Vista compatible threads. This uses features
+    that are not available on Windows XP. */
+ /* #undef MYTHREAD_VISTA */

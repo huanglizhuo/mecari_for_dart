@@ -1,0 +1,217 @@
+--- a/src/external/gloop+/gloop/base/port.h
++++ b/src/external/gloop+/gloop/base/port.h
+@@ -142,6 +142,27 @@
+ 
+ #endif  // COMPILER_MSVC
+ 
++// mecari_for_dart (T17): gloop's Windows code paths (sysinfo.h TlHelp32,
++// sysinfo.cc getpid / ABSL_RAW_LOG(ERROR), user_name.cc DWORD) assume the
++// MSVC section above; clang/llvm-mingw needs the same environment. The MSVC
++// section itself cannot be widened (it has #error _CHAR_UNSIGNED and MSVC
++// #pragma warning), so provide the minimal equivalent.
++#if defined(_WIN32) && !defined(COMPILER_MSVC)
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <malloc.h>   // _aligned_malloc
++#include <process.h>  // getpid, _getpid
++#include <windows.h>
++#undef ERROR
++#undef DELETE
++#undef DIFFERENCE
++// mecari_for_dart (T17): wingdi.h defines PASSTHROUGH as a raster-op
++// constant; mecari's Token::PASSTHROUGH (japanese_annotation_populator.h,
++// path_constraint.h) uses it as an identifier.
++#undef PASSTHROUGH
++#endif  // defined(_WIN32) && !defined(COMPILER_MSVC)
++
+ // -----------------------------------------------------------------------------
+ // Utility Macros
+ // -----------------------------------------------------------------------------
+@@ -580,7 +601,9 @@
+ // aligned_malloc, aligned_free
+ #if defined(__cplusplus)
+ 
+-#if defined(COMPILER_MSVC)
++// mecari_for_dart (T17): also take the _aligned_malloc path on non-MSVC
++// Windows (llvm-mingw; <malloc.h> via the _WIN32 section above).
++#if defined(COMPILER_MSVC) || defined(_WIN32)
+ inline void* aligned_malloc(size_t size, size_t minimum_alignment) {
+   return _aligned_malloc(size, minimum_alignment);
+ }
+--- a/src/external/gloop+/gloop/util/status/status_builder.cc
++++ b/src/external/gloop+/gloop/util/status/status_builder.cc
+@@ -126,18 +126,18 @@
+       case Rep::LoggingMode::kLogEveryN: {
+         struct LogSites {
+           absl::Mutex mutex;
+-          absl::flat_hash_map<std::pair<const void*, uint>, uint>
++          absl::flat_hash_map<std::pair<const void*, unsigned int>, unsigned int>
+               counts_by_file_and_line ABSL_GUARDED_BY(mutex);
+         };
+         static auto* log_every_n_sites = new LogSites();
+ 
+         log_every_n_sites->mutex.lock();
+-        const uint count =
++        const unsigned int count =
+             log_every_n_sites
+                 ->counts_by_file_and_line[{loc.file_name(), loc.line()}]++;
+         log_every_n_sites->mutex.unlock();
+ 
+-        if (count % static_cast<uint>(rep.n) != 0) {
++        if (count % static_cast<unsigned int>(rep.n) != 0) {
+           return;
+         }
+         break;
+@@ -145,7 +145,7 @@
+       case Rep::LoggingMode::kLogEveryPeriod: {
+         struct LogSites {
+           absl::Mutex mutex;
+-          absl::flat_hash_map<std::pair<const void*, uint>, absl::Time>
++          absl::flat_hash_map<std::pair<const void*, unsigned int>, absl::Time>
+               next_log_by_file_and_line ABSL_GUARDED_BY(mutex);
+         };
+         static auto* log_every_sites = new LogSites();
+--- a/src/external/gloop+/gloop/base/nsscache.h
++++ b/src/external/gloop+/gloop/base/nsscache.h
+@@ -25,6 +25,11 @@
+ #ifndef THIRD_PARTY_GLOOP_BASE_NSSCACHE_H_
+ #define THIRD_PARTY_GLOOP_BASE_NSSCACHE_H_
+ 
++// mecari_for_dart (T17): NSS (pwd/grp) does not exist on Windows; the only
++// consumer (user_name.cc) already excludes this header there via its own
++// __linux__/__APPLE__ guard, so the whole file is a no-op on _WIN32.
++#if !defined(_WIN32)
++
+ #include <grp.h>
+ #include <pwd.h>
+ 
+@@ -58,4 +63,6 @@
+ // Return the POSIX group struct for the given groupname, or null if not found.
+ std::shared_ptr<group> LookupGroupByGroupName(const std::string& groupname);
+ 
++#endif  // !defined(_WIN32)
++
+ #endif  // THIRD_PARTY_GLOOP_BASE_NSSCACHE_H_
+--- a/src/external/gloop+/gloop/base/nsscache.cc
++++ b/src/external/gloop+/gloop/base/nsscache.cc
+@@ -20,6 +20,9 @@
+ 
+ // Template class for doing different kinds of NSS lookups and caching them
+ 
++// mecari_for_dart (T17): no-ops on Windows (see nsscache.h); no consumer.
++#if !defined(_WIN32)
++
+ #include "gloop/base/nsscache.h"
+ 
+ #include <assert.h>
+@@ -438,3 +441,5 @@
+   if (group.Lookup(groupname)) return group.data();
+   return nullptr;
+ }
++
++#endif  // !defined(_WIN32)
+--- a/src/external/gloop+/gloop/base/log_file_object.cc
++++ b/src/external/gloop+/gloop/base/log_file_object.cc
+@@ -25,11 +25,16 @@
+ #if GLOOP_INTERNAL_PROD_LOGGING
+ 
+ #include <fcntl.h>
+-#include <features.h>
+ #include <sys/stat.h>
+-#include <sys/utsname.h>
+ #include <unistd.h>
+ 
++// mecari_for_dart (T17): <features.h>/<sys/utsname.h> are glibc/Darwin-only;
++// on Windows the GetComputerNameA branches below replace uname().
++#if !defined(_WIN32)
++#include <features.h>
++#include <sys/utsname.h>
++#endif
++
+ #include <algorithm>
+ #include <cassert>
+ #include <cerrno>
+@@ -125,10 +130,22 @@
+       //
+       // Where does the file get put?  Successively try the directories
+       // returned by LoggingDirectories()
++#if defined(_WIN32)
++      // mecari_for_dart (T17): mingw has no uname(); nodename-compatible
++      // struct keeps the StrCat below unchanged.
++      struct {
++        char nodename[256];
++      } buf;
++      DWORD buf_nodename_len = sizeof(buf.nodename);
++      if (!GetComputerNameA(buf.nodename, &buf_nodename_len)) {
++        buf.nodename[0] = '\0';
++      }
++#else
+       struct utsname buf;
+       if (0 != uname(&buf)) {
+         *buf.nodename = '\0';  // ensure null termination on failure
+       }
++#endif
+ 
+       std::string uidname = MyUserName();
+       // We should not call CHECK() here because this function can be
+@@ -270,8 +287,19 @@
+ std::string LogFileObject::TestOnlyFileHeaderString(
+     absl::Time timestamp) const {
+   static const std::string* hostname = [] {
++#if defined(_WIN32)
++    // mecari_for_dart (T17): mingw has no uname().
++    struct {
++      char nodename[256];
++    } buf;
++    DWORD nodename_len = sizeof(buf.nodename);
++    return new std::string(GetComputerNameA(buf.nodename, &nodename_len)
++                               ? buf.nodename
++                               : "(unknown)");
++#else
+     struct utsname buf;
+     return new std::string(uname(&buf) ? "(unknown)" : buf.nodename);
++#endif
+   }();
+   return absl::StrCat(
+       absl::FormatTime("Log file created at: %Y/%m/%d %H:%M:%S", timestamp,
+@@ -319,7 +347,11 @@
+   }
+ 
+   // Mark the file close-on-exec. We don't really care if this fails
++#ifndef _WIN32
++  // mecari_for_dart (T17): mingw has no F_SETFD/FD_CLOEXEC; Windows file
++  // handles are not inherited by default anyway.
+   fcntl(fd, F_SETFD, FD_CLOEXEC);
++#endif
+ 
+   // If the application specified permissions, try to chmod the file.
+   if (permissions_ != 0) {
+@@ -365,11 +397,17 @@
+     // entire log directory gets relocated the link is still valid.
+     const char* linkdest = slash ? (slash + 1) : filename;
+     // Errors deliberately ignored:
++#ifndef _WIN32
+     if (symlink(linkdest, linkpath.c_str()) == 0) {
+       symlink_path_ = std::move(linkpath);
+     } else {
+       symlink_path_ = "";
+     }
++#else
++    // mecari_for_dart (T17): mingw has no symlink(); log symlinks are
++    // cosmetic, skipping them is not an error.
++    symlink_path_ = "";
++#endif
+ 
+     // Make an additional link to the log file in a place specified by
+     // FLAGS_log_link, if indicated
+@@ -378,7 +416,9 @@
+       linkpath = absl::StrCat(log_link, "/", linkname);
+       // Errors deliberately ignored for these two calls:
+       unlink(linkpath.c_str());
++#ifndef _WIN32
+       (void)symlink(filename, linkpath.c_str());
++#endif
+     }
+   }
+ 

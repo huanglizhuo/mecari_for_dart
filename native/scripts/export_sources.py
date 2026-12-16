@@ -356,6 +356,21 @@ def main():
         materialized[mapped] = materialize_tree(
             s, os.path.join(out, mapped), set())
 
+    # Windows-only sources: referenced from _WIN32 branches of closure
+    # sources (time_zone_lookup.cc) but never compiled on Linux, so aquery
+    # never lists them. Copied like any other external source; the C ABI
+    # smoke closure only compiles them on WIN32 (see step 7).
+    win_only = [
+        "external/abseil-cpp+/absl/time/internal/cctz/src/time_zone_name_win.h",
+        "external/abseil-cpp+/absl/time/internal/cctz/src/time_zone_name_win.cc",
+    ]
+    for p in win_only:
+        s = os.path.join(execroot, p)
+        if not os.path.isfile(s):
+            fail("win-only input file missing in execroot: %s" % p)
+        copy_file(s, os.path.join(out, rewrite_path(p, cfg_bin)))
+        copied += 1
+
     for extra_src, extra_dst in [
             (os.path.join(native, "test", "mecari_smoke.c"),
              os.path.join(out, "mecari_smoke.c")),
@@ -467,6 +482,28 @@ def main():
         w("  " + " ".join(chunk))
     w(")")
     w("")
+
+    # Windows-only cctz helper from win_only (step 5): time_zone_lookup.cc's
+    # _WIN32 branch includes time_zone_name_win.h and needs its implementation
+    # at link time. Compiled only on WIN32, with the cctz group's settings
+    # (same defines as time_zone_lookup.cc, incl. NOMINMAX for windows.h).
+    cctz_key = group_key("external/abseil-cpp+/absl/time/internal/cctz/src/"
+                         "time_zone_lookup.cc")
+    di = def_tables[cmake_list(cctz_key[0])]
+    ii = inc_tables[cmake_list(["${CMAKE_CURRENT_SOURCE_DIR}/" + p
+                                for p in cctz_key[1]])]
+    oi = opt_tables[cmake_list(list(cctz_key[2]))]
+    win_cc = rewrite_path(win_only[1], cfg_bin)
+    w("if(WIN32)")
+    w("  set_source_files_properties(%s" % win_cc)
+    w("    PROPERTIES")
+    w("    COMPILE_DEFINITIONS \"${GRP_DEF_%d}\"" % di)
+    w("    INCLUDE_DIRECTORIES \"${GRP_INC_%d}\"" % ii)
+    w("    COMPILE_OPTIONS \"${GRP_OPT_%d}\"" % oi)
+    w("  )")
+    w("  target_sources(mecari_for_dart PRIVATE %s)" % win_cc)
+    w("endif()")
+    w("")
     w("# ---- symbol export: only the mecari_* C ABI ----")
     w("# mecari_c_api.h marks the API with visibility(\"default\")/_declspec")
     w("# (dllexport), so compile-time hidden visibility keeps everything else")
@@ -479,6 +516,10 @@ def main():
     w("  target_link_libraries(mecari_for_dart PRIVATE log)")
     w("elseif(WIN32)")
     w("  # llvm-mingw: MECARI_API dllexport in mecari_c_api.h handles exports.")
+    w("  # abseil's Windows stack-trace symbolizer needs DbgHelp (system DLL);")
+    w("  # abseil thread_identity uses pthread TLS -> winpthreads, linked")
+    w("  # statically by build_windows.sh's -static.")
+    w("  target_link_libraries(mecari_for_dart PRIVATE dbghelp winpthread)")
     w("else()")
     w("  target_link_libraries(mecari_for_dart PRIVATE")
     w("    \"-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/mecari_exports.map\")")
