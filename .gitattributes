@@ -1,0 +1,8 @@
+# Normalize every text file to LF on checkout. Windows runners have
+# core.autocrlf=true by default, which rewrote checked-out sources as CRLF
+# and broke the byte-exact invariant test for lib/src/native_hashes.dart
+# (the generator always writes LF; see test/update_native_hashes_test.dart).
+# Binary types are marked so git never inspects or converts them.
+* text=auto eol=lf
+*.png binary
+*.ico binary

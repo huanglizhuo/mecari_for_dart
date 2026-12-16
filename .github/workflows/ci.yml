@@ -410,7 +410,9 @@ jobs:
     # i.e. exactly the artifacts produced by the jobs above.
     # In self-hosted mode only the apple leg moves to the local runner
     # (it uses the machine's Flutter); the linux leg always runs hosted.
-    needs: [apple, android, export]
+    # needs covers every artifact either leg downloads: apple + android +
+    # web (apple leg) and linux (linux leg downloads linux-x64).
+    needs: [apple, android, export, linux]
     strategy:
       fail-fast: false
       matrix:
