@@ -38,6 +38,20 @@ abstract interface class MecariBackend {
   /// Loads a model from the file at [path] under [modelId].
   void loadModelFile(String modelId, String path);
 
+  /// Loads a model (`.bin` or `.bin.xz` bytes) under [modelId] without
+  /// blocking the calling isolate.
+  ///
+  /// Native platforms run the load in a background isolate; the web is
+  /// single-threaded, so the load runs synchronously and the returned
+  /// future is already complete. Callers must not issue any other call on
+  /// this backend while the returned future is pending.
+  Future<void> loadModelAsync(String modelId, Uint8List bytes);
+
+  /// Loads a model from the file at [path] under [modelId] without
+  /// blocking the calling isolate; like [loadModelFile], unsupported on
+  /// the web.
+  Future<void> loadModelFileAsync(String modelId, String path);
+
   /// Loads the pronunciation aligner from `mecari_pron_aligner.bin` bytes.
   void loadPronAligner(Uint8List bytes);
 

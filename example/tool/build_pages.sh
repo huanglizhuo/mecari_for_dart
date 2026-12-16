@@ -43,7 +43,7 @@ done
 
 # Missing model assets would silently produce a site that only fails at
 # runtime (rootBundle 404s), so fail the build early with the fix.
-if [[ ! -f assets/models/mecari_readings_pitch.bin.xz ]]; then
+if [[ ! -f assets/models/mecari_readings_pitch.bin ]]; then
   echo "ERROR: assets/models/ is empty; run example/tool/fetch_models.sh first" >&2
   exit 1
 fi

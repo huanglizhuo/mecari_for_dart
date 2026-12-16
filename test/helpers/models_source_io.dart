@@ -28,6 +28,38 @@ const bool canLoadFromFile = true;
 Future<Uint8List> modelBytes(String fileName) =>
     File('$modelsLocation/$fileName').readAsBytes();
 
+/// Decompresses [model]'s `.bin.xz` from [modelsLocation] once into
+/// `build/test_models/<id>.bin` and returns its path. Returns `null` when
+/// the source file is missing or neither `xz` nor python3 (stdlib `lzma`)
+/// is available.
+String? decompressedModelFile(MecariModel model) {
+  final source = File('$modelsLocation/${model.fileName}');
+  if (!source.existsSync()) return null;
+  final dir = Directory('build/test_models');
+  final target = File('${dir.path}/${model.id}.bin');
+  if (!target.existsSync()) {
+    dir.createSync(recursive: true);
+    final tmp = File('${target.path}.tmp');
+    if (!_decompress(source.path, tmp.path)) return null;
+    tmp.renameSync(target.path);
+  }
+  return target.path;
+}
+
+/// Decompresses [source] (`.bin.xz`) to [dest]: `xz -dc`, falling back to
+/// python3's stdlib `lzma` when the `xz` CLI is not installed.
+bool _decompress(String source, String dest) {
+  final xz = Process.runSync('xz', ['-dc', source], stdoutEncoding: null);
+  if (xz.exitCode == 0) {
+    File(dest).writeAsBytesSync(xz.stdout as List<int>);
+    return true;
+  }
+  const script =
+      'import lzma,sys; open(sys.argv[2],"wb").write('
+      'lzma.decompress(open(sys.argv[1],"rb").read()))';
+  return Process.runSync('python3', ['-c', script, source, dest]).exitCode == 0;
+}
+
 /// Loads [model] into [mecari] from [modelsLocation] via the file API.
 Future<void> loadModelFromSource(Mecari mecari, MecariModel model) async =>
     mecari.loadModelFile(model, '$modelsLocation/${model.fileName}');

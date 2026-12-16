@@ -65,13 +65,21 @@ List<AlignedSpan> _spansFromJson(String json) => [
 /// as `Isolate.run`. Instances (and [MecariAnalysis] handles) hold native
 /// pointers and cannot be passed across isolates.
 ///
+/// Model loading is the exception: [loadModelAsync] and
+/// [loadModelFileAsync] move the load into a background isolate for you
+/// (except on the web, which is single-threaded). Prefer them when calling
+/// from a UI isolate (Flutter) — loading a compressed (`.bin.xz`) model
+/// takes hundreds of milliseconds and would otherwise drop frames.
+///
 /// Errors from the native engine are thrown as [MecariException]; using
-/// this instance after [dispose] throws [StateError].
+/// this instance after [dispose] throws [StateError], and calling it while
+/// an async model load is still in progress throws [StateError] too.
 class Mecari {
   Mecari._(this._backend);
 
   final MecariBackend _backend;
   bool _disposed = false;
+  bool _loading = false;
 
   /// Creates a Mecari engine.
   ///
@@ -82,16 +90,19 @@ class Mecari {
   static Future<Mecari> create({String? moduleUrl}) async =>
       Mecari._(await createMecariBackend(moduleUrl: moduleUrl));
 
-  void _ensureNotDisposed() {
+  void _ensureUsable() {
     if (_disposed) throw StateError('Mecari has been disposed');
+    if (_loading) throw StateError('A model load is in progress');
   }
 
   /// Loads [model] from `.bin` or `.bin.xz` [bytes] (auto-detected).
   ///
   /// The bytes are copied; loading must not run concurrently with other
-  /// calls on this engine.
+  /// calls on this engine. For large models on a UI isolate (Flutter),
+  /// prefer [loadModelAsync], which keeps the load off the current
+  /// isolate.
   void loadModel(MecariModel model, Uint8List bytes) {
-    _ensureNotDisposed();
+    _ensureUsable();
     _backend.loadModel(model.id, bytes);
   }
 
@@ -100,23 +111,65 @@ class Mecari {
   /// Equivalent to [loadModel] when [MecariModel.id] equals [modelId]; also
   /// accepts ids beyond the known [MecariModel]s.
   void loadModelById(String modelId, Uint8List bytes) {
-    _ensureNotDisposed();
+    _ensureUsable();
     _backend.loadModel(modelId, bytes);
   }
 
   /// Loads [model] from the file at [path] (`.bin` or `.bin.xz`).
   ///
   /// Native platforms only; the web implementation throws
-  /// [UnsupportedError].
+  /// [UnsupportedError]. For large models on a UI isolate (Flutter),
+  /// prefer [loadModelFileAsync], which keeps the load off the current
+  /// isolate.
   void loadModelFile(MecariModel model, String path) {
-    _ensureNotDisposed();
+    _ensureUsable();
     _backend.loadModelFile(model.id, path);
+  }
+
+  /// Loads [model] from `.bin` or `.bin.xz` [bytes] (auto-detected)
+  /// without blocking the calling isolate.
+  ///
+  /// On native platforms the bytes are copied once and the load runs in a
+  /// background isolate (`Isolate.run`); on the single-threaded web the
+  /// load still runs on the calling isolate and the returned future is
+  /// already complete. Prefer this over [loadModel] for large models when
+  /// calling from a UI isolate (Flutter).
+  ///
+  /// While the load is in progress, any other call on this engine —
+  /// including [analyze] and [dispose] — throws [StateError].
+  Future<void> loadModelAsync(MecariModel model, Uint8List bytes) async {
+    _ensureUsable();
+    _loading = true;
+    try {
+      await _backend.loadModelAsync(model.id, bytes);
+    } finally {
+      _loading = false;
+    }
+  }
+
+  /// Loads [model] from the file at [path] (`.bin` or `.bin.xz`) without
+  /// blocking the calling isolate.
+  ///
+  /// Same as [loadModelFile] with the loading moved off the calling
+  /// isolate (see [loadModelAsync]); like [loadModelFile], native
+  /// platforms only — the web implementation throws [UnsupportedError].
+  ///
+  /// While the load is in progress, any other call on this engine —
+  /// including [analyze] and [dispose] — throws [StateError].
+  Future<void> loadModelFileAsync(MecariModel model, String path) async {
+    _ensureUsable();
+    _loading = true;
+    try {
+      await _backend.loadModelFileAsync(model.id, path);
+    } finally {
+      _loading = false;
+    }
   }
 
   /// Loads the pronunciation aligner from `mecari_pron_aligner.bin`
   /// [bytes]; required for [alignToken] and [align].
   void loadPronAligner(Uint8List bytes) {
-    _ensureNotDisposed();
+    _ensureUsable();
     _backend.loadPronAligner(bytes);
   }
 
@@ -126,19 +179,19 @@ class Mecari {
   /// Native platforms only; the web implementation throws
   /// [UnsupportedError].
   void loadPronAlignerFile(String path) {
-    _ensureNotDisposed();
+    _ensureUsable();
     _backend.loadPronAlignerFile(path);
   }
 
   /// Whether [model] is loaded in this engine.
   bool hasModel(MecariModel model) {
-    _ensureNotDisposed();
+    _ensureUsable();
     return _backend.hasModel(model.id);
   }
 
   /// Whether the pronunciation aligner is loaded in this engine.
   bool get hasPronAligner {
-    _ensureNotDisposed();
+    _ensureUsable();
     return _backend.hasPronAligner;
   }
 
@@ -147,7 +200,7 @@ class Mecari {
   /// The returned [MecariAnalysis] holds a native handle used by
   /// [alignToken]; dispose it when done (a finalizer is the fallback).
   MecariAnalysis analyze(String text, {required MecariModel model}) {
-    _ensureNotDisposed();
+    _ensureUsable();
     final result = _backend.analyze(model.id, text);
     return MecariAnalysis._(
       backend: _backend,
@@ -168,7 +221,7 @@ class Mecari {
     String? pronunciation,
     PronCompareOptions options = const PronCompareOptions(),
   }) {
-    _ensureNotDisposed();
+    _ensureUsable();
     analysis._ensureNotDisposed();
     final pron = pronunciation ?? analysis._tokens[tokenIndex].pronunciation;
     final json = _backend.alignToken(
@@ -188,7 +241,7 @@ class Mecari {
     String pronunciation, {
     PronCompareOptions options = const PronCompareOptions(),
   }) {
-    _ensureNotDisposed();
+    _ensureUsable();
     final json = _backend.align(
       surface,
       pronunciation,
@@ -200,13 +253,13 @@ class Mecari {
 
   /// Converts hiragana characters in [pron] to katakana.
   String toKatakana(String pron) {
-    _ensureNotDisposed();
+    _ensureUsable();
     return _backend.toKatakana(pron);
   }
 
   /// Splits [pron] into moras (for ruby rendering).
   List<String> splitMoras(String pron) {
-    _ensureNotDisposed();
+    _ensureUsable();
     return [
       for (final mora in jsonDecode(_backend.splitMorasJson(pron)) as List)
         mora as String,
@@ -215,33 +268,35 @@ class Mecari {
 
   /// Returns the number of moras in [pron].
   int countMoras(String pron) {
-    _ensureNotDisposed();
+    _ensureUsable();
     return _backend.countMoras(pron);
   }
 
   /// Whether [pron] is a special Mecari pronunciation (`∅`, `*`, `sil*`).
   bool isSpecialPronunciation(String pron) {
-    _ensureNotDisposed();
+    _ensureUsable();
     return _backend.isSpecialPronunciation(pron);
   }
 
   /// Whether [text] is a foreign-script word or span (contains letters of
   /// a non-Japanese script and no kana/kanji).
   bool isForeignScript(String text) {
-    _ensureNotDisposed();
+    _ensureUsable();
     return _backend.isForeignScript(text);
   }
 
   /// The upstream google/mecari commit sha this library was built from.
   String get upstreamRevision {
-    _ensureNotDisposed();
+    _ensureUsable();
     return _backend.upstreamRevision;
   }
 
   /// Releases the native engine. All methods of this instance throw
-  /// [StateError] afterwards; [dispose] itself is idempotent.
+  /// [StateError] afterwards; [dispose] itself is idempotent, but throws
+  /// [StateError] while an async model load is still in progress.
   void dispose() {
     if (_disposed) return;
+    if (_loading) throw StateError('A model load is in progress');
     _disposed = true;
     _backend.dispose();
   }

@@ -1,3 +1,13 @@
+## 0.1.0-dev.2 (unreleased)
+
+- Async model loading: `Mecari.loadModelAsync` and `Mecari.loadModelFileAsync`
+  run the load in a background isolate on native platforms (the
+  single-threaded web completes synchronously), keeping UI isolates
+  responsive. While a load is in progress, other calls on the same engine
+  throw `StateError`.
+- The example app now bundles and loads the uncompressed `.bin` models (xz
+  decoding dominates the model load time) via `loadModelAsync`.
+
 ## 0.1.0-dev.1
 
 First prerelease. Dart/Flutter bindings for [google/mecari](https://github.com/google/mecari)

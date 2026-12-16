@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:mecari_for_dart/mecari_for_dart.dart';
 import 'package:test/test.dart';
 
@@ -198,6 +200,110 @@ void main() {
       expect(() => a.text, throwsStateError);
       expect(() => a.tokens, throwsStateError);
       a.dispose(); // Idempotent.
+    }, skip: modelsSkip);
+  });
+
+  group('async loading', () {
+    test('loadModelAsync matches the synchronous loadModel', () async {
+      final fresh = await Mecari.create(moduleUrl: moduleUrl);
+      addTearDown(fresh.dispose);
+      await fresh.loadModelAsync(
+        MecariModel.readings,
+        await modelBytes(MecariModel.readings.fileName),
+      );
+      final a = fresh.analyze('東京へ', model: MecariModel.readings);
+      expect(a.tokens.first.surface, '東京');
+      expect(a.tokens.first.pronunciation, 'とうきょう');
+      expect(a.tokens.firstWhere((t) => t.surface == 'へ').pronunciation, 'へ');
+    }, skip: modelsSkip);
+
+    test('loadModelFileAsync matches loadModelFile; failures alike', () async {
+      final fresh = await Mecari.create(moduleUrl: moduleUrl);
+      addTearDown(fresh.dispose);
+      if (canLoadFromFile) {
+        await fresh.loadModelFileAsync(
+          MecariModel.readings,
+          '$modelsLocation/${MecariModel.readings.fileName}',
+        );
+        final a = fresh.analyze('東京へ', model: MecariModel.readings);
+        expect(a.tokens.first.pronunciation, 'とうきょう');
+        final missing = '/nonexistent/${MecariModel.readings.fileName}';
+        // The same exception type as the synchronous version.
+        await expectLater(
+          fresh.loadModelFileAsync(MecariModel.readings, missing),
+          throwsA(
+            isA<MecariException>().having(
+              (e) => e.code,
+              'code',
+              greaterThan(0),
+            ),
+          ),
+        );
+        expect(
+          () => fresh.loadModelFile(MecariModel.readings, missing),
+          throwsA(isA<MecariException>()),
+        );
+      } else {
+        await expectLater(
+          fresh.loadModelFileAsync(MecariModel.readings, 'mecari_readings'),
+          throwsUnsupportedError,
+        );
+      }
+    }, skip: modelsSkip);
+
+    test(
+      'calls during an async load throw StateError; normal afterwards',
+      () async {
+        final fresh = await Mecari.create(moduleUrl: moduleUrl);
+        addTearDown(fresh.dispose);
+        final loading = fresh.loadModelAsync(
+          MecariModel.readings,
+          await modelBytes(MecariModel.readings.fileName),
+        );
+        // While the load is in flight, every other call throws StateError.
+        expect(
+          () => fresh.analyze('東京', model: MecariModel.readings),
+          throwsStateError,
+        );
+        expect(() => fresh.toKatakana('しぇいく'), throwsStateError);
+        expect(() => fresh.dispose(), throwsStateError);
+        expect(
+          () => fresh.loadModel(MecariModel.readings, Uint8List(0)),
+          throwsStateError,
+        );
+        await expectLater(
+          fresh.loadModelAsync(MecariModel.prons, Uint8List(0)),
+          throwsStateError,
+        );
+        await loading;
+        // After the load completes the engine works normally again.
+        final a = fresh.analyze('東京へ', model: MecariModel.readings);
+        expect(a.tokens.first.pronunciation, 'とうきょう');
+      },
+      skip: modelsSkip,
+    );
+
+    test('.bin and .bin.xz loads produce the same analysis', () async {
+      final binPath = decompressedModelFile(MecariModel.readings);
+      // The web cannot decompress the .bin.xz (no xz/lzma, no file system).
+      if (binPath == null) return;
+      final fromBin = await Mecari.create(moduleUrl: moduleUrl);
+      final fromXz = await Mecari.create(moduleUrl: moduleUrl);
+      addTearDown(fromBin.dispose);
+      addTearDown(fromXz.dispose);
+      await fromBin.loadModelFileAsync(MecariModel.readings, binPath);
+      fromXz.loadModelFile(
+        MecariModel.readings,
+        '$modelsLocation/${MecariModel.readings.fileName}',
+      );
+      final a = fromBin.analyze('東京へ行く', model: MecariModel.readings);
+      final b = fromXz.analyze('東京へ行く', model: MecariModel.readings);
+      expect(
+        [for (final t in a.tokens) t.pronunciation],
+        [for (final t in b.tokens) t.pronunciation],
+      );
+      expect(a.normalizedText, b.normalizedText);
+      expect(a.tokens.first.pronunciation, 'とうきょう');
     }, skip: modelsSkip);
   });
 }

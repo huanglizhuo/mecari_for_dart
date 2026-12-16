@@ -369,6 +369,23 @@ final class MecariBackendWeb implements MecariBackend {
   }
 
   @override
+  Future<void> loadModelAsync(String modelId, Uint8List bytes) {
+    // The wasm module is single-threaded: the load cannot leave the
+    // calling (main) isolate; it runs synchronously here and the returned
+    // future is already complete.
+    loadModel(modelId, bytes);
+    return Future<void>.value();
+  }
+
+  @override
+  Future<void> loadModelFileAsync(String modelId, String path) {
+    throw UnsupportedError(
+      'mecari_for_dart cannot read files on the web; load the model bytes '
+      'with loadModelAsync instead',
+    );
+  }
+
+  @override
   void loadPronAligner(Uint8List bytes) {
     final engine = _engine!;
     int? dataPtr, errSlot;

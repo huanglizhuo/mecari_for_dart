@@ -91,7 +91,13 @@ them with your app:
 | `mecari_foreign_to_kana` | `mecari_foreign_to_kana.bin` | — | 1.8 MiB | Foreign-script → kana conversion for standalone use (embedded in all models except `mecari_tenji`; load with `loadModelById`) |
 
 `.bin.xz` files can be loaded as-is (the engine decompresses them; `loadModel`
-also accepts the decompressed `.bin`). The package also ships
+also accepts the decompressed `.bin`), but prefer shipping the decompressed
+`.bin` when you can: xz decoding dominates the load time — a `.bin` loads
+roughly 10× faster with a lower peak memory footprint (`xz -dk <file>.bin.xz`
+decompresses one), and APK/IPA/zip packaging compresses app assets anyway.
+In Flutter apps, load models with `loadModelAsync`/`loadModelFileAsync`, which
+run the load in a background isolate so the UI isolate does not drop frames.
+The package also ships
 `tool/download_models.sh` (inside the pub cache, e.g.
 `~/.pub-cache/hosted/pub.dev/mecari_for_dart-<version>/tool/`) which
 downloads the whole set into a directory and verifies every SHA-256:

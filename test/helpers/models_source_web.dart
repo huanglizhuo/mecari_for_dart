@@ -37,6 +37,11 @@ const String? modelsSkip = null;
 /// The web backend has no file system access.
 const bool canLoadFromFile = false;
 
+/// The web has no file system and no `xz`/`lzma` in the browser, so a
+/// decompressed `.bin` cannot be produced; the `.bin`-based tests skip
+/// themselves when this returns `null`.
+String? decompressedModelFile(MecariModel model) => null;
+
 /// Fetches [fileName] from [modelsLocation].
 Future<Uint8List> modelBytes(String fileName) async {
   final url = modelsLocation.resolve(fileName);

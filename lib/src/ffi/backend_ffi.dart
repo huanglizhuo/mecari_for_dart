@@ -8,6 +8,7 @@ library;
 
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -72,6 +73,61 @@ final class _AnalysisHandle implements Finalizable {
   final Pointer<bindings.MecariAnalysis> _ptr;
 }
 
+/// `Isolate.run` body of `MecariBackendFfi.loadModelAsync`: loads model
+/// bytes at [dataAddr] into the engine at [engineAddr] and, on failure,
+/// takes the error string and throws it as a [MecariException] *inside*
+/// the background isolate, so it is sent back to the caller.
+///
+/// Only sendable values cross the isolate boundary: the engine and data
+/// pointers travel as raw addresses, reconstructed with
+/// `Pointer.fromAddress` (a `Pointer` itself cannot be sent, and the
+/// `Uint8List` would be copied again).
+void _loadModelInBackground(
+  int engineAddr,
+  String modelId,
+  int dataAddr,
+  int size,
+) {
+  final engine = Pointer<bindings.MecariEngine>.fromAddress(engineAddr);
+  final data = Pointer<Uint8>.fromAddress(dataAddr);
+  using((arena) {
+    final modelIdPtr = modelId.toNativeUtf8(allocator: arena).cast<Char>();
+    final errorOut = arena<Pointer<Char>>();
+    _check(
+      bindings.mecari_engine_load_model(
+        engine,
+        modelIdPtr,
+        data,
+        size,
+        errorOut,
+      ),
+      errorOut,
+    );
+  });
+}
+
+/// `Isolate.run` body of `MecariBackendFfi.loadModelFileAsync`: loads the
+/// model file at [path] into the engine at [engineAddr]; errors are taken
+/// and thrown inside the background isolate (see
+/// [_loadModelInBackground]).
+void _loadModelFileInBackground(int engineAddr, String modelId, String path) {
+  final engine = Pointer<bindings.MecariEngine>.fromAddress(engineAddr);
+  using((arena) {
+    final modelIdPtr = modelId.toNativeUtf8(allocator: arena).cast<Char>();
+    final pathPtr = path.toNativeUtf8(allocator: arena).cast<Char>();
+    final errorOut = arena<Pointer<Char>>();
+    _check(
+      bindings.mecari_engine_load_model_file(
+        engine,
+        modelIdPtr,
+        pathPtr,
+        errorOut,
+      ),
+      errorOut,
+    );
+  });
+}
+
 /// `dart:ffi` backend over the C ABI of `libmecari_for_dart`.
 final class MecariBackendFfi implements MecariBackend, Finalizable {
   MecariBackendFfi() {
@@ -133,6 +189,35 @@ final class MecariBackendFfi implements MecariBackend, Finalizable {
         errorOut,
       );
     });
+  }
+
+  @override
+  Future<void> loadModelAsync(String modelId, Uint8List bytes) async {
+    final engineAddr = _engine!.address;
+    // The bytes are copied once, here on the calling isolate; the
+    // background isolate only sees the address (sending the Uint8List
+    // would copy it again).
+    final dataPtr = malloc<Uint8>(bytes.length);
+    final dataAddr = dataPtr.address;
+    final size = bytes.length;
+    try {
+      if (bytes.isNotEmpty) {
+        dataPtr.asTypedList(size).setAll(0, bytes);
+      }
+      await Isolate.run(
+        () => _loadModelInBackground(engineAddr, modelId, dataAddr, size),
+      );
+    } finally {
+      malloc.free(dataPtr);
+    }
+  }
+
+  @override
+  Future<void> loadModelFileAsync(String modelId, String path) async {
+    final engineAddr = _engine!.address;
+    await Isolate.run(
+      () => _loadModelFileInBackground(engineAddr, modelId, path),
+    );
   }
 
   @override

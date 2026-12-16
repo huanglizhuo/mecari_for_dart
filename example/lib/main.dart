@@ -67,6 +67,11 @@ class _HomePageState extends State<HomePage> {
   Timer? _debounce;
   int _seq = 0;
 
+  // The in-flight (or last completed) model load; loads are chained onto
+  // it because the engine throws StateError on concurrent calls while an
+  // async load is in progress.
+  Future<void>? _modelLoad;
+
   // Ruby rendering options (the web demo toolbar, see index.html).
   _TrivialKana _trivialKana = _TrivialKana.strict;
   bool _equivalencesExpanded = false;
@@ -98,7 +103,13 @@ class _HomePageState extends State<HomePage> {
     _debounce?.cancel();
     _controller.dispose();
     _analysis?.dispose();
-    _mecari?.dispose();
+    try {
+      _mecari?.dispose();
+    } on StateError {
+      // A model load is still in flight (the engine rejects concurrent
+      // calls while it runs); the engine's finalizer releases the native
+      // memory once this instance becomes unreachable.
+    }
     super.dispose();
   }
 
@@ -184,18 +195,34 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// Loads [model] from the bundled assets the first time it is selected.
-  Future<void> _ensureModelLoaded(Mecari mecari, MecariModel model) async {
-    if (mecari.hasModel(model)) return;
-    setState(() => _loadingModel = model);
-    try {
-      final data = await rootBundle.load('assets/models/${model.fileName}');
-      mecari.loadModel(
-        model,
-        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-      );
-    } finally {
-      if (mounted) setState(() => _loadingModel = null);
+  ///
+  /// The assets hold the uncompressed `<id>.bin` files (populated by
+  /// `tool/fetch_models.sh`; xz decoding would dominate the load time), so
+  /// the load is fast and `loadModelAsync` keeps it off the UI isolate.
+  /// Loads are serialized: the engine throws `StateError` on any other
+  /// call while an async load is in progress, so each load is chained onto
+  /// the previous one (whose failure must not block the next).
+  Future<void> _ensureModelLoaded(Mecari mecari, MecariModel model) {
+    Future<void> load() async {
+      if (mecari.hasModel(model)) return;
+      setState(() => _loadingModel = model);
+      try {
+        final data = await rootBundle.load('assets/models/${model.id}.bin');
+        await mecari.loadModelAsync(
+          model,
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+        );
+      } finally {
+        if (mounted) setState(() => _loadingModel = null);
+      }
     }
+
+    final pending = (_modelLoad ?? Future<void>.value()).then(
+      (_) => load(),
+      onError: (_) => load(),
+    );
+    _modelLoad = pending;
+    return pending;
   }
 
   /// Builds the render config from the toolbar state (upstream
@@ -240,6 +267,9 @@ class _HomePageState extends State<HomePage> {
       _plainText = '';
       return;
     }
+    // The engine rejects calls during an async model load; the _rerun that
+    // started the load re-renders with the current options afterwards.
+    if (_loadingModel != null) return;
     final rendered = _renderRuby(mecari, analysis);
     _flow = rendered.$1;
     _plainText = rendered.$2;
@@ -322,7 +352,7 @@ class _HomePageState extends State<HomePage> {
                   Text(
                     _mecari == null
                         ? 'Loading Mecari engine…'
-                        : 'Loading ${_loadingModel!.fileName}…',
+                        : 'Loading ${_loadingModel!.id}.bin…',
                   ),
                 ],
               ),
