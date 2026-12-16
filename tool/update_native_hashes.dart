@@ -196,7 +196,11 @@ String generateNativeHashesSource(Map<String, String> hashes) {
       );
   } else {
     for (final key in keys) {
-      buffer.writeln("  '$key': '${hashes[key]}',");
+      // Wrap exactly as `dart format` does past 80 columns.
+      final line = "  '$key': '${hashes[key]}',";
+      buffer.writeln(
+        line.length <= 80 ? line : "  '$key':\n      '${hashes[key]}',",
+      );
     }
   }
   buffer.writeln('};');
