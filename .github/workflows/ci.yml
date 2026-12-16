@@ -4,8 +4,8 @@
 # native/export cache keys (native/scripts/ci_keys.sh: the
 # third_party/mecari gitlink + native/** + tool/package_release.sh,
 # resp. the export-driving scripts + native/toolchains.env), probes
-# the product caches (lookup-only), decides `full` (weekly schedule,
-# dispatch/workflow_call input) and example_changed (git diff). The
+# the product caches (lookup-only), decides `full` (dispatch/workflow_call
+# input) and example_changed (git diff). The
 # build jobs skip when their products are cached and the run is not
 # full: linux/android are matrix jobs that skip at the STEP level
 # (GitHub's job-level `if` cannot see the matrix context — a cached
@@ -15,9 +15,9 @@
 # via .github/actions/native-products (cache, falling back to this
 # run's artifacts — PR and tag runs cannot write the product caches).
 #
-# Docs-only changes (**.md, docs/**, LICENSE, THIRD_PARTY_NOTICES) do
-# not trigger the workflow. Only superseded runs of the same PR are
-# cancelled; main (incl. the Pages deployment) and release runs never.
+# Docs-only PRs (**.md, docs/**, LICENSE, THIRD_PARTY_NOTICES) do not
+# trigger the workflow. Only superseded runs of the same PR are
+# cancelled; dispatch (incl. the Pages deployment) and release runs never.
 #
 # Cache families: exact keys for the products (restore-keys would
 # resurrect stale artifacts), saves only on non-PR, non-workflow_call
@@ -44,23 +44,18 @@
 # hosted.
 #
 # Artifacts: export, web, apple, android-arm64, android-x64,
-# linux-arm64, linux-x64, windows-x64, windows-smoke. pages (main
-# push / dispatch only) deploys example/build/web to
+# linux-arm64, linux-x64, windows-x64, windows-smoke. pages (manual
+# dispatch only) deploys example/build/web to
 # https://huanglizhuo.github.io/mecari_for_dart/ from the cached web
 # products; PRs and workflow_call never deploy.
 
 name: ci
 
+# Pushes to main do not run CI: only manual dispatch, the release
+# (release.yml via workflow_call) and pull requests.
 on:
-  push:
-    branches: [main]
-    paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'THIRD_PARTY_NOTICES']
   pull_request:
     paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'THIRD_PARTY_NOTICES']
-  schedule:
-    # Weekly full run, Monday 03:17 UTC; schedule runs on the default
-    # branch only.
-    - cron: '17 3 * * 1'
   workflow_dispatch:
     inputs:
       full:
@@ -90,7 +85,7 @@ jobs:
     # The single decision point every other job branches on.
     runs-on: ubuntu-24.04
     outputs:
-      full: ${{ github.event_name == 'schedule' || inputs.full == true }}
+      full: ${{ inputs.full == true }}
       native_key: ${{ steps.keys.outputs.native_key }}
       export_key: ${{ steps.keys.outputs.export_key }}
       example_changed: ${{ steps.changes.outputs.example_changed }}
@@ -931,13 +926,12 @@ jobs:
 
   pages:
     # T22: deploy the example web build to GitHub Pages after the builds
-    # and the web (dart2js/dart2wasm Chrome) tests pass — push to main or
-    # manual dispatch only. Always hosted (the deploy needs the
+    # and the web (dart2js/dart2wasm Chrome) tests pass — manual dispatch
+    # only (run it after a release). Always hosted (the deploy needs the
     # github-pages environment and an OIDC token).
     if: >-
       !failure() && !cancelled() &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+      github.event_name == 'workflow_dispatch'
     # `linux` (beyond the task's export/dart) gates both matrix legs and
     # provides the linux-x64 products: `dart run` inside
     # tool/prepare_web.sh runs the build hooks for the HOST target, so
