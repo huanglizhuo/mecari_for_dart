@@ -43,6 +43,16 @@
 #   windows-x64   build/out/windows-x64 (DLL)
 #   windows-smoke build/cmake-windows-x64/mecari_smoke.exe (run on a real
 #                 Windows runner by the windows-test job)
+#
+# After the builds pass on main (push) or a manual workflow_dispatch, the
+# `pages` job deploys the example web build to GitHub Pages
+# (https://huanglizhuo.github.io/mecari_for_dart/): it reuses the `web`
+# artifact (no wasm rebuild), builds example/ with
+# example/tool/build_pages.sh --base-href /mecari_for_dart/, and publishes
+# example/build/web via actions/upload-pages-artifact +
+# actions/deploy-pages. The Pages site (source = GitHub Actions) must be
+# enabled once by the repository owner (gh api or Settings -> Pages); the
+# job then just deploys. PRs and release.yml's workflow_call never deploy.
 
 name: ci
 
@@ -50,6 +60,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
   workflow_call:
 
 permissions:
@@ -548,3 +559,92 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: example
         run: flutter build linux
+
+  pages:
+    # T22: deploy the example web build to GitHub Pages after the builds
+    # and the web (dart2js/dart2wasm Chrome) tests pass — push to main or
+    # manual dispatch only (never on PRs; never from release.yml's
+    # workflow_call, which runs on tag pushes). The job reuses the `web`
+    # artifact from the export job; it does not rebuild the wasm module.
+    # Always a GitHub-hosted runner (never the self-hosted debug switch):
+    # the deploy needs the github-pages environment and an OIDC token.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    # `linux` (in addition to the task's export/dart) provides the
+    # linux-x64 artifact below: `dart run` inside tool/prepare_web.sh
+    # runs the package build hooks for the HOST target, so build/out
+    # needs the ubuntu runner's host library (linux-x64). A web-only
+    # build/out makes that hook fail (verified by local simulation);
+    # `flutter build web` itself never runs it.
+    needs: [export, dart, linux]
+    # ubuntu (not the scarce hosted macOS runners — the example apple leg
+    # once queued 15 min and was never acquired): a web build needs no
+    # Xcode, and the linux-x64 artifact satisfies the host hook above.
+    # Same Flutter installation as the example job (subosito/flutter-action
+    # 3.47.8); no Linux desktop deps — nothing native is linked.
+    runs-on: ubuntu-24.04
+    # Job-level permissions replace the workflow-level `contents: read`
+    # for this job (unspecified scopes become none), so everything this
+    # job needs is granted here: checkout, Pages deployment, OIDC.
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # One deployment at a time, without cancelling an in-progress deploy.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      # No submodules: the web build only needs the Dart package sources
+      # and the wasm module comes from the `web` artifact.
+      - uses: actions/checkout@v5
+
+      - name: Download web artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: build/out
+          merge-multiple: true
+
+      # The ubuntu host's native library for the prepare_web.sh build
+      # hooks (see the needs comment); unused by the web build itself.
+      - name: Download linux-x64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-x64
+          path: build/out
+          merge-multiple: true
+
+      # The models ship same-origin with the site (the upstream release
+      # has no CORS); the cache avoids re-downloading ~96 MB per deploy.
+      # The key carries the models tag; bump it when the tag changes.
+      - name: Cache mecari model assets
+        uses: actions/cache@v4
+        with:
+          path: example/assets/models
+          key: pages-models-models-20261212
+
+      - name: Fetch model assets (assets/models)
+        working-directory: example
+        run: tool/fetch_models.sh
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.8
+
+      - name: Build the Pages site (example/build/web)
+        working-directory: example
+        run: tool/build_pages.sh --base-href /mecari_for_dart/
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: example/build/web
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

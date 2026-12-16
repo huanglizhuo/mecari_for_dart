@@ -7,6 +7,10 @@ upstream web demo
 (https://google.github.io/mecari/) — including its toolbar (trivial-kana
 mode, equivalences, pauses, pitch accents) and plain-text copy.
 
+**Live demo:** https://huanglizhuo.github.io/mecari_for_dart/ — this app
+built by `example/tool/build_pages.sh --base-href /mecari_for_dart/` and
+deployed to GitHub Pages from `main` by CI.
+
 ## Setup
 
 Run the steps below once; they are re-runnable and skip finished work.
