@@ -1,4 +1,4 @@
-## 0.1.0-dev.2 (unreleased)
+## 0.1.0-dev.2
 
 - Async model loading: `Mecari.loadModelAsync` and `Mecari.loadModelFileAsync`
   run the load in a background isolate on native platforms (the
@@ -7,6 +7,9 @@
   throw `StateError`.
 - The example app now bundles and loads the uncompressed `.bin` models (xz
   decoding dominates the model load time) via `loadModelAsync`.
+- Smaller native libraries: off-hot-path third-party code (ICU, protobuf,
+  re2, libunibreak) is now built with `-Oz` (macOS arm64 dylib 4.6 → 3.8 MB)
+  with no measurable analyze/load slowdown.
 
 ## 0.1.0-dev.1
 
