@@ -26,9 +26,11 @@ job's hash commit.
   - repository `huanglizhuo/mecari_for_dart`,
   - tag pattern `v{{version}}`, and
   - GitHub environment `pub.dev`.
-- A GitHub environment named `pub.dev`. Its optional required reviewers are
-  the manual approval gate; without reviewers, publishing proceeds without
-  waiting for approval.
+- A GitHub environment named `pub.dev` whose deployment rule is a **tag**
+  rule `v*` (a *branch* rule `v*` rejects tag runs: "Tag ... is not
+  allowed to deploy to pub.dev due to environment protection rules"). It
+  has no required reviewers: pushing the tag publishes without waiting.
+  Add a reviewer to the environment to get a manual approval gate back.
 
 CI builds every asset on GitHub-hosted runners — including the Apple
 targets, on the `xcode-27` image (macOS 27.0.1, arm64, Xcode 27.2; see
@@ -114,17 +116,11 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`, which:
   `-` (e.g. `0.1.0-dev.1`), and uploads the same assets as the
   `release-bundle` artifact for the `publish` job.
 
-### 5. Approve automated publishing
+### 5. Automated publishing
 
-Check the draft release
-(`gh release view v<version> --web`): all 12 assets plus `SHA256SUMS`
-must be present, and the sizes should be in the usual range (~4–5.5 MB
-per native library, ~3.9 MB wasm). Then open the release run in Actions
-and approve the waiting `publish` job for the `pub.dev` environment.
-Approving the environment confirms the draft review. If the environment
-has no required reviewers, the job proceeds automatically without waiting.
-
-After approval, the job automatically:
+The `publish` job runs right after the `release` job (the `pub.dev`
+environment has no reviewers; the rehearsal in step 3 is the place to
+inspect the bundle). It automatically:
 
 1. makes the GitHub Release public so users' build hooks can download it,
 2. writes `lib/src/native_hashes.dart` from the published release assets
