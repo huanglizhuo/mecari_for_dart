@@ -47,8 +47,13 @@ void main() {
       expect(mecari.countMoras('きょうと'), 3);
     });
 
-    test('isSpecialPronunciation recognizes special pronunciations', () {
-      expect(mecari.isSpecialPronunciation('sil-s'), isTrue);
+    test('isSpecialPronunciation recognizes every special marker form', () {
+      for (final pron in ['∅', '*', 'sil', 'sil-s', 'sil-m', 'sil-l']) {
+        expect(mecari.isSpecialPronunciation(pron), isTrue, reason: pron);
+      }
+      // The native predicate accepts the whole `sil` prefix, not only the
+      // four canonical silence markers above.
+      expect(mecari.isSpecialPronunciation('silence'), isTrue);
       expect(mecari.isSpecialPronunciation('とうきょう'), isFalse);
     });
 
@@ -99,6 +104,30 @@ void main() {
       expect(a.hasNormalizationChanges, isFalse);
       expect(a.trailingWhitespace, '');
     }, skip: modelsSkip);
+
+    test(
+      'foreign-script readings are marked per part and convert to katakana',
+      () {
+        final a = mecari.analyze('新しいiPhoneを使う', model: MecariModel.readings);
+        addTearDown(a.dispose);
+        final foreign = a.tokens.singleWhere((t) => t.surface == 'iPhone');
+        expect(foreign.pronParts, isNotEmpty);
+        expect(foreign.pronParts.every((part) => part.isForeignScript), isTrue);
+        expect(foreign.pronunciation, 'あいふぉん');
+        expect(
+          foreign.pronParts
+              .map((part) => mecari.toKatakana(part.pronunciation))
+              .join(),
+          'アイフォン',
+        );
+        final japanese = a.tokens.singleWhere((t) => t.surface == '新しい');
+        expect(
+          japanese.pronParts.every((part) => part.isForeignScript),
+          isFalse,
+        );
+      },
+      skip: modelsSkip,
+    );
 
     test('readings: 東京 reads とうきょう and particle へ stays へ', () {
       final a = mecari.analyze('東京へ行く', model: MecariModel.readings);

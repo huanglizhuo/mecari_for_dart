@@ -119,8 +119,10 @@ const _inputs = <(String, String)>[
   ('ZWJ emoji sequence', '👨‍👩‍👧です'),
   ('emoji with skin-tone modifier and flag', '👍🏽OK🇯🇵'),
   ('emoji with variation selector and keycap', '❤️と1️⃣と🇯🇵'),
-  // Newlines and tabs.
+  // Newlines, carriage returns and tabs.
   ('newline and tab', '行1\n行2\ttab'),
+  ('CRLF, CR and leading CRLF', '\r\n東京\r\nへ\r行く\r\n'),
+  ('CRLF around emoji and normalized text', '😀\r\n２０人\rｶﾀｶﾅ'),
   ('newline and trailing tab', '東京へ\n行く\t'),
   ('newline', '\n'),
   ('tab', '\t'),

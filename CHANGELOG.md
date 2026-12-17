@@ -1,4 +1,4 @@
-## Unreleased
+## 0.1.0-dev.4
 
 - `MecariToken.start` and `MecariToken.end`: the token's position in the
   original input as UTF-16 code unit offsets, so that
@@ -7,6 +7,12 @@
   (`origByteBegin`/`origByteEnd`) when the analysis is decoded, and work
   on normalized input (full-width digits, half-width kana, ...) as well as
   on text with surrogate pairs (emoji).
+- Documented how to map tokens back to Dart strings, display foreign-script
+  readings as katakana, and filter special pronunciation markers (`sil`,
+  `sil-s`/`sil-m`/`sil-l`, `∅`, and `*`).
+- Expanded native and web position tests to cover CRLF/CR alongside
+  normalization, emoji, combining marks, and whitespace, and added coverage
+  for foreign-script and special-pronunciation metadata.
 
 ## 0.1.0-dev.3
 

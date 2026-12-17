@@ -125,7 +125,12 @@ class PronPart {
   /// The accent type (downstep position); meaningful when [hasAccent].
   int accentType;
 
-  /// Whether this part is written in a foreign script.
+  /// Whether this part belongs to a token written in a foreign script.
+  ///
+  /// The engine sets this on every part of a non-semiotic token whose
+  /// surface contains a letter from a non-Japanese script and no kana or
+  /// kanji. For example, `iPhone` is marked foreign, so an app displaying
+  /// readings in katakana can pass [pronunciation] to `Mecari.toKatakana`.
   bool isForeignScript;
 }
 
@@ -158,10 +163,11 @@ class MecariToken {
   /// converted to ASCII).
   String normalizedSurface;
 
-  /// Start of [surface] as a byte offset into the original input.
+  /// Start of [surface] as a UTF-8 byte offset into the original input.
   int origByteBegin;
 
-  /// End (exclusive) of [surface] as a byte offset into the original input.
+  /// End (exclusive) of [surface] as a UTF-8 byte offset into the original
+  /// input.
   int origByteEnd;
 
   /// Start of [surface] in the original input, as a UTF-16 code unit
@@ -180,10 +186,11 @@ class MecariToken {
   /// unit offset (see [start]).
   int end;
 
-  /// Start of [normalizedSurface] as a byte offset into the normalized text.
+  /// Start of [normalizedSurface] as a UTF-8 byte offset into the normalized
+  /// text.
   int normByteBegin;
 
-  /// End (exclusive) of [normalizedSurface] as a byte offset into the
+  /// End (exclusive) of [normalizedSurface] as a UTF-8 byte offset into the
   /// normalized text.
   int normByteEnd;
 

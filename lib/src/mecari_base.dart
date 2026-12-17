@@ -272,7 +272,11 @@ class Mecari {
     return _backend.countMoras(pron);
   }
 
-  /// Whether [pron] is a special Mecari pronunciation (`∅`, `*`, `sil*`).
+  /// Whether [pron] is a special Mecari pronunciation marker.
+  ///
+  /// Returns true for `∅` (empty), `*` (unknown), and every string beginning
+  /// with `sil` (silence). The canonical silence markers are `sil`, `sil-s`,
+  /// `sil-m`, and `sil-l`.
   bool isSpecialPronunciation(String pron) {
     _ensureUsable();
     return _backend.isSpecialPronunciation(pron);

@@ -138,10 +138,24 @@ Future<void> main() async {
 }
 ```
 
-`analyze()` normalizes the input first (e.g. full-width digits) and returns
-tokens with byte offsets into both the original and normalized text, so you
-can map results back onto your input (`MecariAnalysis.normalizedText`,
-`hasNormalizationChanges`, `MecariToken.origByteBegin/origByteEnd`).
+`analyze()` normalizes the input first (e.g. full-width digits). Each token
+has UTF-16 code unit offsets into the **original** input, which are the index
+unit used by Dart's `String.substring`:
+
+```dart
+final analysis = mecari.analyze('２０人😀', model: MecariModel.readings);
+for (final token in analysis.tokens) {
+  assert(analysis.text.substring(token.start, token.end) == token.surface);
+  print('${token.surface}: [${token.start}, ${token.end})');
+}
+// ２０: [0, 2), 人: [2, 3), 😀: [3, 5)
+```
+
+These offsets remain correct after normalization (full-width digits,
+half-width kana, etc.) and for characters outside the BMP. The raw
+`origByteBegin`/`origByteEnd` values instead count **UTF-8 bytes** in the
+original input; `normByteBegin`/`normByteEnd` count UTF-8 bytes in
+`MecariAnalysis.normalizedText`. Use `start`/`end` with Dart string APIs.
 
 In Flutter, bundle the models as assets and load their bytes:
 
@@ -206,6 +220,41 @@ mecari.isSpecialPronunciation('sil-s');  // true (∅, *, sil* markers)
 mecari.isForeignScript('hello');       // true for non-Japanese script
 mecari.upstreamRevision;                 // the engine's git revision
 ```
+
+### Readings for display
+
+The `readings` models return hiragana. To display a foreign-script word such
+as `iPhone` in katakana (as the upstream web demo does), inspect each
+`PronPart.isForeignScript` and convert only those parts:
+
+```dart
+final reading = token.pronParts
+    .where((part) => !mecari.isSpecialPronunciation(part.pronunciation))
+    .map((part) => part.isForeignScript
+        ? mecari.toKatakana(part.pronunciation)
+        : part.pronunciation)
+    .join();
+// iPhone: あいふぉん (raw) → アイフォン (display)
+```
+
+Special pronunciation markers describe absent or unknown sound and should
+usually be omitted when displaying or concatenating a reading. The complete
+set of canonical markers defined by the pinned engine is:
+
+| Marker | Meaning |
+|---|---|
+| `sil-s` | Short silence / pause |
+| `sil-m` | Medium silence / pause (common on punctuation) |
+| `sil-l` | Long silence / pause |
+| `sil` | Generic “any silence” constraint |
+| `∅` | Empty pronunciation: produce no sound, not even a pause |
+| `*` | Unknown pronunciation in a result; any pronunciation as a constraint |
+
+`isSpecialPronunciation` recognizes all six canonical markers. Its native
+predicate also accepts any other string beginning with `sil`, so use this
+helper to filter parts rather than matching only `sil-s`/`sil-m`/`sil-l`.
+The marker check applies to each `PronPart.pronunciation`, before joining the
+parts into `MecariToken.pronunciation`.
 
 ### Threading and isolates
 
