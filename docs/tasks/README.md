@@ -28,6 +28,7 @@
 | T20 | P7 | **Claude 执行**：push、CI 绿、tag、Release、写哈希、`dart pub publish` | T15 | pub.dev `0.1.0-dev.1` |
 | T22 | P5 | Web demo 部署到 GitHub Pages（ci.yml `pages` job） | T14 | https://huanglizhuo.github.io/mecari_for_dart/ |
 | T23 | P5 | CI 提速：按需构建、原生产物/导出树/ccache/pub/Gradle 缓存、job 重排、只取消 PR 运行 | T14, T22, T15 | 非原生改动 ≤ 12 min，ccache 热 ≤ 25 min |
+| T24 | P5 | CI 第二轮：修 Bazel 缓存保存、缓存只在 main 写、发版复用产物缓存 + 发版演练、缓存瘦身/清理 | T23 | 发版不必排 macOS runner；缓存总量 < 7 GB |
 | T25 | P6 | 模型加载提速：`loadModelAsync`/`loadModelFileAsync`（后台 isolate）+ example 改用未压缩 `.bin` | T21 | 加载不阻塞 UI；.bin 加载约快 10× |
 | T26 | P6 | 原生库瘦身：第三方模块 -Oz、热路径 -O3 + `mecari_bench` | T25 | dylib −15% 以上，速度回退 ≤5% |
 | T21 | P8 | 发布后验证：从 pub.dev 安装到新 app，全平台跑通，修 README | T20 | 验证报告 |
