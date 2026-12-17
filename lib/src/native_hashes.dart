@@ -11,9 +11,9 @@
 /// user-define in pubspec.yaml to use locally built libraries instead.
 const Map<String, String> nativeHashes = <String, String>{
   'android-arm64':
-      '4e1af49447231f1b58b7c213fc69f032f3c9f130c500dc8704045556d179194a',
+      'a234e9715eecb5ef8674d085582f1ca04eee9d537213a10611715e61e1eb34e8',
   'android-x64':
-      'f3bd6c5ad2c9fc2009848a86145f3446e9eeab6351e11a2fdc02c116b50f0622',
+      '2f3e1a43f365dd124e86223ccd15734d210061bc0c25f5a51f74f02b94699d0c',
   'ios-arm64':
       'dedd60651b95490e65018c17f9244d769c8a9654aa2ea79985432fe79294237d',
   'ios-sim-arm64':
@@ -32,5 +32,5 @@ const Map<String, String> nativeHashes = <String, String>{
   'web-wasm':
       'b9de2e5cc81aead88e9442e0caf03a904da77e205572c83dabd3fe1430b26819',
   'windows-x64':
-      '047ac83e2ff4ce737b6bb31dc23dfe4513abf57329ec1e4786a87186a58b1f89',
+      '7a826c28cf40c6b9b4c5a332e3f08e17325ed7a9e899719f8a3acb909c79fccd',
 };
