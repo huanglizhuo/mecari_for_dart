@@ -19,6 +19,18 @@
 # (_bazel_root/cache), the Bazel installs, and the action cache + built
 # outputs under the execroot -- is what makes subsequent builds warm.
 #
+# T24: save additionally excludes the per-output-base server/
+# directories (0700, root-owned in the volume, holding the live server's
+# locks/logs -- nothing that warms a later build; Bazel recreates them)
+# and hands the unpacked build/bazel-cache to the invoking user (chown
+# -R <id -u>:<id -g> + chmod -R u+rwX) inside the container. The tar runs
+# as root there, so without that chown the directory ends up root-owned
+# on Linux hosts and the runner user cannot read it back: the
+# actions/cache post step failed with "build/bazel-cache/_bazel_root/<hash>/
+# server: Cannot open: Permission denied" and never saved a single entry
+# (run 49853395036). Restore is unchanged: the container's root reads the
+# host directory fine either way.
+#
 # Usage: bazel_cache.sh restore|save
 #   restore  build/bazel-cache -> volume (no-op when the host directory is
 #            absent or empty; the volume is pruned first, so the restore is
@@ -36,6 +48,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 IMAGE="mecari-for-dart-bazel:local"
 CACHE_VOL="${MECARI_BAZEL_CACHE_VOLUME:-mecari-for-dart-bazel-cache}"
 HOST_CACHE="$ROOT/build/bazel-cache"
+# Host user for the save-side chown (see the header comment).
+HOST_UID="$(id -u)"
+HOST_GID="$(id -g)"
 
 usage() {
   echo "usage: $0 restore|save" >&2
@@ -68,7 +83,15 @@ volume_empty() {
 # in the pinned CI image supports the --no-same-*/--warning flags).
 # --warning=no-timestamp: Bazel's install base carries deliberately
 # future mtimes; the warning is noise, the timestamps are preserved as-is.
-shuttle() { # <src> <dst>
+# T24: the root-owned 0700 server/ dirs are excluded at pack time, and
+# the third argument `chown` (save direction only) hands the unpacked
+# destination to the host user so the actions/cache post step can read
+# it back on the Linux runners.
+shuttle() { # <src> <dst> [chown]
+  local fixup=""
+  if [ "${3:-}" = chown ]; then
+    fixup="chown -R $HOST_UID:$HOST_GID '$2' && chmod -R u+rwX '$2'"
+  fi
   docker run --rm \
     -v "$CACHE_VOL:/cache" \
     -v "$HOST_CACHE:/host" \
@@ -76,9 +99,10 @@ shuttle() { # <src> <dst>
     bash -c "set -euo pipefail
              find '$2' -mindepth 1 -delete
              cd '$1'
-             tar -cf - --exclude=testlogs . \\
+             tar -cf - --exclude=testlogs --exclude=./_bazel_root/*/server . \\
                | tar -xf - -C '$2' --no-same-owner --no-same-permissions \\
-                       --warning=no-timestamp"
+                       --warning=no-timestamp
+             $fixup"
 }
 
 case "$MODE" in
@@ -96,9 +120,9 @@ case "$MODE" in
       echo "bazel_cache: save: nothing to do (volume $CACHE_VOL absent or empty)"
       exit 0
     fi
-    echo "bazel_cache: saving volume $CACHE_VOL -> $HOST_CACHE (testlogs excluded)"
+    echo "bazel_cache: saving volume $CACHE_VOL -> $HOST_CACHE (testlogs and server/ excluded)"
     mkdir -p "$HOST_CACHE"
-    shuttle /cache /host
+    shuttle /cache /host chown
     echo "bazel_cache: save done"
     ;;
   *)

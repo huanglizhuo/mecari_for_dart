@@ -1,58 +1,56 @@
-# T14/T23: continuous integration.
+# T14/T23/T24: continuous integration.
 #
 # T23: only rebuild what actually changed. `plan` computes the
-# native/export cache keys (native/scripts/ci_keys.sh: the
-# third_party/mecari gitlink + native/** + tool/package_release.sh,
-# resp. the export-driving scripts + native/toolchains.env), probes
-# the product caches (lookup-only), decides `full` (dispatch/workflow_call
-# input) and example_changed (git diff). The
-# build jobs skip when their products are cached and the run is not
-# full: linux/android are matrix jobs that skip at the STEP level
-# (GitHub's job-level `if` cannot see the matrix context — a cached
-# leg costs one cheap ubuntu runner for the gate step), while apple
-# and windows-build are static jobs with a job-level skip, so an Apple
-# hit requests no macOS runner at all. Consumers fetch the products
-# via .github/actions/native-products (cache, falling back to this
-# run's artifacts — PR and tag runs cannot write the product caches).
+# native/export cache keys (native/scripts/ci_keys.sh), probes the
+# product caches (lookup-only), and decides `full` (dispatch/
+# workflow_call input), example_changed (git diff) and (T24) the
+# `examples` input. The build jobs skip when their products are cached
+# and the run is not full: linux/android are matrix jobs that skip at
+# the STEP level (a cached leg costs one cheap ubuntu runner for the
+# gate step), while apple and windows-build are static jobs with a
+# job-level skip, so an Apple hit requests no macOS runner at all.
+# Consumers fetch the products via .github/actions/native-products.
 #
 # Docs-only PRs (**.md, docs/**, LICENSE, THIRD_PARTY_NOTICES) do not
 # trigger the workflow. Only superseded runs of the same PR are
 # cancelled; dispatch (incl. the Pages deployment) and release runs never.
 #
 # Cache families: exact keys for the products (restore-keys would
-# resurrect stale artifacts), saves only on non-PR, non-workflow_call
-# runs (PR caches are unreadable from main, tag caches from everywhere
-# else): export-<export_key> (build/export + build/out/web),
-# native-<target>-<native_key> (build/out/<target>, + the windows
-# smoke exe). Rolling ccache-<target>-<hash of
-# native/toolchains.env>-<run_id> with restore-keys prefix (the apple
-# job builds five targets in one runner and keeps one `ccache-apple-`
-# entry holding the five per-target CCACHE_DIRs). Builds run with
-# MECARI_CCACHE=1 (native/scripts/build_*.sh; the upstream CI image
-# ships no ccache — the Dockerfile apt-installs it, macOS runners
-# brew-install, ubuntu runners apt).
+# resurrect stale artifacts) — export-<export_key> (build/export +
+# build/out/web), native-<target>-<native_key> (build/out/<target>, +
+# the windows smoke exe) — and rolling keys for the compilers:
+# ccache-<target|apple>-<hash of native/toolchains.env>-<run_id> and
+# (T24) bazel-<os>-<arch>-<gitlink>-<run_id>, both with restore-keys
+# prefixes (the apple job keeps one `ccache-apple-` entry holding the
+# five per-target CCACHE_DIRs). Builds run with MECARI_CCACHE=1 (the
+# upstream CI image ships no ccache — the Dockerfile apt-installs it,
+# macOS runners brew-install, ubuntu runners apt).
+#
+# T24: explicit saves (export-*, native-*, ccache-*, bazel-*) run only
+# on refs/heads/main — under workflow_call github.event_name is the
+# CALLER's event (push for tag releases), so the old event_name guard
+# never fired there. cache-prune afterwards keeps one entry per rolling
+# family and deletes non-main-ref and retired flutter-* entries.
 #
 # Toolchain pins live in native/toolchains.env; build/test logic in
 # native/scripts/*.sh and tool/*.sh; Bazel runs on the Docker named
 # volume (its sandbox breaks on bind mounts through the macOS Docker
 # FUSE layer — native/scripts/bazel_cache.sh shuttles it, hosted
 # runners only). Self-hosted debugging (RELEASING.md):
-# MECARI_SELF_HOSTED=true moves the export, linux, android,
-# windows-build, apple, and example-apple jobs to the
-# ["self-hosted","mecari"] runner; dart (ubuntu since T23),
-# windows-test, example-linux, example-android, and pages always stay
+# MECARI_SELF_HOSTED=true moves export, linux, android, windows-build,
+# apple, and example-apple to the ["self-hosted","mecari"] runner;
+# dart, windows-test, example-linux, example-android, and pages stay
 # hosted.
 #
 # Artifacts: export, web, apple, android-arm64, android-x64,
-# linux-arm64, linux-x64, windows-x64, windows-smoke. pages (manual
-# dispatch only) deploys example/build/web to
-# https://huanglizhuo.github.io/mecari_for_dart/ from the cached web
-# products; PRs and workflow_call never deploy.
+# linux-arm64, linux-x64, windows-x64, windows-smoke. pages deploys
+# example/build/web from the cached web products whenever event_name
+# is workflow_dispatch (a direct dispatch or a release dry run — the
+# called ci sees the caller's event); tag runs and PRs never deploy.
 
 name: ci
 
-# Pushes to main do not run CI: only manual dispatch, the release
-# (release.yml via workflow_call) and pull requests.
+# Pushes to main do not run CI: only dispatch, release (workflow_call) and PRs.
 on:
   pull_request:
     paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'THIRD_PARTY_NOTICES']
@@ -62,12 +60,26 @@ on:
         description: 'Rebuild every native target even when product caches hit'
         type: boolean
         default: false
+      examples:
+        description: 'Run the example jobs (linux/web, APK, macOS/iOS)'
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       full:
-        description: 'Rebuild every native target (release.yml passes true)'
+        description: 'Rebuild every native target even when product caches hit'
         type: boolean
         default: false
+      examples:
+        description: 'Run the example jobs (release.yml passes false)'
+        type: boolean
+        default: true
+    # T24: release.yml re-fetches the products itself and needs the keys.
+    outputs:
+      native_key:
+        value: ${{ jobs.plan.outputs.native_key }}
+      export_key:
+        value: ${{ jobs.plan.outputs.export_key }}
 
 permissions:
   contents: read
@@ -88,6 +100,9 @@ jobs:
       full: ${{ inputs.full == true }}
       native_key: ${{ steps.keys.outputs.native_key }}
       export_key: ${{ steps.keys.outputs.export_key }}
+      # PRs have no inputs context (null == false in expressions), so
+      # the default-true needs the event_name guard.
+      examples: ${{ github.event_name == 'pull_request' || inputs.examples == true }}
       example_changed: ${{ steps.changes.outputs.example_changed }}
       export_hit: ${{ steps.probe_export.outputs.cache-hit }}
       apple_hit: ${{ steps.apple.outputs.apple_hit }}
@@ -208,12 +223,14 @@ jobs:
 
       # Hosted-only: the self-hosted runner uses its persistent volume
       # (which may carry read-only testlogs a save would choke on).
-      - name: Cache Bazel output base
+      # T24: restore + save split with a rolling key (like ccache) —
+      # actions/cache's post-save cannot be conditioned on the ref.
+      - name: Restore Bazel output base
         if: runner.environment != 'self-hosted'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: build/bazel-cache
-          key: bazel-${{ runner.os }}-${{ runner.arch }}-${{ steps.sub.outputs.sha }}-${{ hashFiles('native/**') }}
+          key: bazel-${{ runner.os }}-${{ runner.arch }}-${{ steps.sub.outputs.sha }}-${{ github.run_id }}
           restore-keys: |
             bazel-${{ runner.os }}-${{ runner.arch }}-${{ steps.sub.outputs.sha }}-
             bazel-${{ runner.os }}-${{ runner.arch }}-
@@ -242,13 +259,22 @@ jobs:
 
       - name: Save Bazel cache from the Docker volume
         if: always() && runner.environment != 'self-hosted'
-        run: native/scripts/bazel_cache.sh save
+        run: |
+          native/scripts/bazel_cache.sh save
+          du -sh build/bazel-cache
+
+      - name: Save Bazel output base
+        if: ${{ !cancelled() && runner.environment != 'self-hosted' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@v4
+        with:
+          path: build/bazel-cache
+          key: bazel-${{ runner.os }}-${{ runner.arch }}-${{ steps.sub.outputs.sha }}-${{ github.run_id }}
 
       - name: Web smoke test (node)
         run: node native/test/web_smoke.mjs .cache/models
 
       - name: Save export products (build/export + build/out/web)
-        if: github.event_name != 'pull_request' && github.event_name != 'workflow_call'
+        if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -340,7 +366,7 @@ jobs:
       # Runs on failure too — the compiles succeeded; not on skip
       # (nothing was built, the entry would only churn).
       - name: Save ccache
-        if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' && github.event_name != 'pull_request' && github.event_name != 'workflow_call' }}
+        if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v4
         with:
           path: .cache/ccache/${{ matrix.target }}
@@ -430,7 +456,7 @@ jobs:
           save: ${{ steps.gate.outputs.skip != 'true' }}
 
       - name: Save ccache
-        if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' && github.event_name != 'pull_request' && github.event_name != 'workflow_call' }}
+        if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v4
         with:
           path: .cache/ccache/${{ matrix.target }}
@@ -485,7 +511,7 @@ jobs:
       # Not the save-native composite: this entry also carries the
       # smoke exe the windows-test job runs.
       - name: Save native products (+ smoke exe)
-        if: github.event_name != 'pull_request' && github.event_name != 'workflow_call'
+        if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -495,7 +521,7 @@ jobs:
           enableCrossOsArchive: true
 
       - name: Save ccache
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'workflow_call' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v4
         with:
           path: .cache/ccache/windows-x64
@@ -610,7 +636,7 @@ jobs:
         with: {target: ios-sim-x64, native-key: "${{ needs.plan.outputs.native_key }}"}
 
       - name: Save ccache
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'workflow_call' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v4
         with:
           path: |
@@ -738,8 +764,9 @@ jobs:
     # T23: the example's linux + web builds moved off the Apple image to
     # ubuntu (E.4). Needs the linux-x64 products (the build hook for
     # `dart run` in prepare_web.sh, the app link) and the web products.
+    # T24: skipped when examples is false (release runs).
     needs: [plan, export, linux]
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && needs.plan.outputs.examples == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -767,10 +794,12 @@ jobs:
           path: ~/.pub-cache
           key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'example/pubspec.lock') }}
 
+      # T24: cache: false — the SDK download is as fast as restoring
+      # the ~2 GB entry; those entries ate 3.7 GB of the quota.
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.MECARI_FLUTTER_VERSION }}
-          cache: true
+          cache: false
 
       - name: flutter pub get
         working-directory: example
@@ -790,9 +819,10 @@ jobs:
 
   example-android:
     # T23: the example APK build moved off the Apple image to ubuntu
-    # (E.4), with the JDK (temurin 17) and a Gradle cache.
+    # (E.4), with the JDK (temurin 17) and a Gradle cache. T24: skipped
+    # when examples is false (release runs).
     needs: [plan, android]
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && needs.plan.outputs.examples == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -832,7 +862,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.MECARI_FLUTTER_VERSION }}
-          cache: true
+          cache: false
 
       - name: flutter pub get
         working-directory: example
@@ -846,11 +876,11 @@ jobs:
     # T23: only flutter build macos + ios --simulator remain on the Apple
     # image (the web build moved to example-linux, the APK to
     # example-android). Runs only when the Apple products were rebuilt
-    # in this run, example/ changed, or the run is full — otherwise it
-    # is skipped and no macOS runner is requested. In self-hosted mode
-    # this leg moves to the local runner (its own Flutter).
+    # in this run, example/ changed, or the run is full (T24: plus the
+    # examples input) — otherwise it is skipped and no macOS runner is
+    # requested. Self-hosted mode: the local runner (its own Flutter).
     needs: [plan, apple]
-    if: ${{ !failure() && !cancelled() && (needs.plan.outputs.full == 'true' || needs.plan.outputs.apple_hit != 'true' || needs.plan.outputs.example_changed == 'true') }}
+    if: ${{ !failure() && !cancelled() && needs.plan.outputs.examples == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.apple_hit != 'true' || needs.plan.outputs.example_changed == 'true') }}
     runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'xcode-27' }}
     steps:
       - uses: actions/checkout@v5
@@ -896,7 +926,7 @@ jobs:
         if: runner.environment != 'self-hosted'
         with:
           flutter-version: ${{ env.MECARI_FLUTTER_VERSION }}
-          cache: true
+          cache: false
 
       - name: Select Xcode ${{ env.MECARI_XCODE_VERSION }}
         if: runner.environment != 'self-hosted'
@@ -980,7 +1010,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.MECARI_FLUTTER_VERSION }}
-          cache: true
+          cache: false
 
       - name: Build the Pages site (example/build/web)
         working-directory: example
@@ -1013,3 +1043,39 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+
+  cache-prune:
+    # T24: rolling keys (one entry per run), non-main-ref saves and the
+    # retired flutter-* entries (3.7 GB) would grow the 10 GB quota
+    # until the LRU evicts the product entries. Main ref only.
+    needs: [export, linux, android, windows-build, apple, windows-test, dart, example-linux, example-android, example-apple, pages]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Keep one entry per rolling family, drop non-main refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Delete every non-main-ref and retired flutter-* entry, and
+          # all but the newest of each rolling family (the families
+          # mirror the save keys).
+          gh cache list --limit 1000 --json id,key,ref,createdAt \
+            | jq -r --argjson families '["ccache-linux-arm64-", "ccache-linux-x64-",
+                "ccache-android-arm64-", "ccache-android-x64-", "ccache-windows-x64-",
+                "ccache-apple-", "bazel-", "gradle-"]' '
+                sort_by(.createdAt) as $sorted
+                | ([ $sorted[] | select(.ref != "refs/heads/main"
+                     or (.key | startswith("flutter-"))) ]
+                   + [ $families[] as $f
+                       | [ $sorted[] | select(.ref == "refs/heads/main"
+                           and (.key | startswith($f))) ] | .[:-1][] ])
+                | unique_by(.id) | .[] | [.key, .ref, .id] | @tsv' \
+            | while IFS=$'\t' read -r key ref id; do
+                echo "cache-prune: deleting $key (ref: $ref)"
+                gh cache delete "$id"
+              done
+          gh cache list --limit 1000

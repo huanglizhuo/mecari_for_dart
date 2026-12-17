@@ -1,13 +1,24 @@
-# T14: draft GitHub Release with the prebuilt assets.
+# T14/T24: draft GitHub Release with the prebuilt assets.
 #
-# Triggered by pushing a v* tag. The build jobs are reused from ci.yml via
-# workflow_call (no duplicated logic; T23 passes full: true so every
-# native target is rebuilt — tag runs also skip the product-cache saves,
-# their caches would be unreadable from main); this workflow only
-# validates the tag, gathers the artifacts into the build/out layout,
-# packages them with tool/package_release.sh, and creates a draft
-# release. Publishing to pub happens manually afterwards (see
-# RELEASING.md).
+# Triggered by pushing a v* tag, or manually (workflow_dispatch) as a
+# rehearsal of the whole release. The build jobs are reused from ci.yml
+# via workflow_call (no duplicated logic); T24 passes full: false —
+# the product caches main's CI run wrote provide every target whose
+# native key still matches, only misses are built in this run (a full
+# Apple hit requests no macOS runner at all; the dart job still gates
+# the release) — and examples: false (the example jobs ran on main
+# before tagging, see RELEASING.md). This workflow only validates the
+# tag, gathers the products into build/out via
+# .github/actions/native-products (the product cache, falling back to
+# this run's artifacts), packages them with tool/package_release.sh,
+# and creates a draft release. Publishing to pub happens manually
+# afterwards (see RELEASING.md).
+#
+# The dry run (dispatch on main) runs everything the tag run does but
+# skips the tag validation (it checks that pubspec.yaml and
+# release_info.dart agree instead), extracts the CHANGELOG section for
+# the pubspec version, and uploads build/release as the release-dry-run
+# artifact instead of creating the draft release.
 
 name: release
 
@@ -15,6 +26,7 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -31,38 +43,52 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Check the tag matches the package version
+      - name: Check the versions (and, on a tag, that it matches them)
         run: |
           set -euo pipefail
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
           PUBSPEC_VERSION="$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml)"
           CONST_VERSION="$(sed -n "s/^const String packageVersion = '\(.*\)';$/\1/p" lib/src/release_info.dart)"
-          echo "tag:            ${GITHUB_REF_NAME}"
           echo "pubspec.yaml:   ${PUBSPEC_VERSION}"
           echo "release_info:   ${CONST_VERSION}"
           if [ -z "$PUBSPEC_VERSION" ] || [ -z "$CONST_VERSION" ]; then
             echo "error: could not read the version from pubspec.yaml and/or lib/src/release_info.dart" >&2
             exit 1
           fi
-          if [ "$TAG_VERSION" != "$PUBSPEC_VERSION" ] || [ "$TAG_VERSION" != "$CONST_VERSION" ]; then
-            echo "error: tag, pubspec.yaml version, and lib/src/release_info.dart packageVersion must all match" >&2
+          if [ "$PUBSPEC_VERSION" != "$CONST_VERSION" ]; then
+            echo "error: pubspec.yaml version and lib/src/release_info.dart packageVersion must match" >&2
             exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            TAG_VERSION="${GITHUB_REF_NAME#v}"
+            echo "tag:            ${GITHUB_REF_NAME}"
+            if [ "$TAG_VERSION" != "$PUBSPEC_VERSION" ]; then
+              echo "error: tag, pubspec.yaml version, and lib/src/release_info.dart packageVersion must all match" >&2
+              exit 1
+            fi
+          else
+            echo "dry run (ref ${GITHUB_REF}): skipping the tag check"
           fi
 
   build:
     needs: validate
     # A called workflow cannot request more than the caller grants, and
-    # ci.yml's pages job declares pages/id-token write (it never runs
-    # under workflow_call, but the permissions are checked at startup).
+    # ci.yml declares: pages/id-token write (its pages job — in the dry
+    # run github.event_name inside the called workflow is the caller's
+    # workflow_dispatch, so it runs and deploys) and actions: write
+    # (cache-prune, which runs in the dry run because its ref is main).
     permissions:
       contents: read
       pages: write
       id-token: write
+      actions: write
     uses: ./.github/workflows/ci.yml
     with:
-      # T23: release builds rebuild every native target (no product-cache
-      # shortcut); artifacts are what release.yml packages below.
-      full: true
+      # T24: full: false — main's product caches provide every target
+      # the native key still matches; misses are built here and handed
+      # over as artifacts. The dart job still runs as the release gate.
+      full: false
+      # The example jobs ran on main before tagging (RELEASING.md).
+      examples: false
 
   release:
     needs: build
@@ -73,21 +99,60 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Download all build artifacts into build/out
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # android is two artifacts since T23 split the android job
-          # into one job per ABI. Each artifact is a whole build/out (the
-          # linux/android legs also carry the restored web products), so
-          # download them apart and merge: gh run download refuses to
-          # overwrite an existing file.
-          mkdir -p build/out
-          for artifact in apple android-arm64 android-x64 linux-arm64 linux-x64 windows-x64 web; do
-            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir "build/dl/$artifact"
-            cp -R "build/dl/$artifact/." build/out/
-          done
+      # T24: the products come from the same place every CI consumer
+      # gets them — the per-target product caches (written on main),
+      # falling back to this run's artifacts for the targets that
+      # missed above and were rebuilt. One call per target; the Apple
+      # targets share the `apple` artifact.
+      - uses: ./.github/actions/native-products
+        with:
+          target: macos-arm64
+          artifact: apple
+          native-key: ${{ needs.build.outputs.native_key }}
+      - uses: ./.github/actions/native-products
+        with:
+          target: macos-x64
+          artifact: apple
+          native-key: ${{ needs.build.outputs.native_key }}
+      - uses: ./.github/actions/native-products
+        with:
+          target: ios-arm64
+          artifact: apple
+          native-key: ${{ needs.build.outputs.native_key }}
+      - uses: ./.github/actions/native-products
+        with:
+          target: ios-sim-arm64
+          artifact: apple
+          native-key: ${{ needs.build.outputs.native_key }}
+      - uses: ./.github/actions/native-products
+        with:
+          target: ios-sim-x64
+          artifact: apple
+          native-key: ${{ needs.build.outputs.native_key }}
+      - uses: ./.github/actions/native-products
+        with:
+          target: android-arm64
+          native-key: ${{ needs.build.outputs.native_key }}
+      - uses: ./.github/actions/native-products
+        with:
+          target: android-x64
+          native-key: ${{ needs.build.outputs.native_key }}
+      - uses: ./.github/actions/native-products
+        with:
+          target: linux-arm64
+          native-key: ${{ needs.build.outputs.native_key }}
+      - uses: ./.github/actions/native-products
+        with:
+          target: linux-x64
+          native-key: ${{ needs.build.outputs.native_key }}
+      - uses: ./.github/actions/native-products
+        with:
+          target: windows-x64
+          native-key: ${{ needs.build.outputs.native_key }}
+      - uses: ./.github/actions/native-products
+        with:
+          web: true
+          export-key: ${{ needs.build.outputs.export_key }}
 
       - name: Package release assets
         run: tool/package_release.sh build/release
@@ -120,7 +185,13 @@ jobs:
       - name: Extract release notes from CHANGELOG.md
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            # Dry run: no tag — use the pubspec version (validated to
+            # match release_info above).
+            VERSION="$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml)"
+          fi
           start="$(grep -nE "^## (\[)?${VERSION}(\])?([[:space:]]|$)" CHANGELOG.md | head -n1 | cut -d: -f1 || true)"
           if [ -z "$start" ]; then
             echo "error: CHANGELOG.md has no section for $VERSION (expected a '## $VERSION' or '## [$VERSION]' heading)" >&2
@@ -137,6 +208,7 @@ jobs:
           cat build/release-notes.md
 
       - name: Create draft release
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -148,3 +220,10 @@ jobs:
             *-*) args+=(--prerelease) ;;
           esac
           gh release create "$TAG" "${args[@]}" build/release/*
+
+      - name: Upload the dry-run bundle (release rehearsal)
+        if: github.ref_type != 'tag'
+        uses: ./.github/actions/upload-out
+        with:
+          name: release-dry-run
+          path: build/release

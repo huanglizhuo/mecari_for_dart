@@ -1,13 +1,14 @@
 # T23: save build/out/<target> as the per-target native product cache
 # entry (exact key native-<target>-<native_key>, cross-OS archive).
-# Skips PR and workflow_call runs — PR caches are unreadable from main,
-# tag caches from everywhere else, both would only waste quota.
+# T24: saves run only on refs/heads/main — PR and tag-ref entries are
+# unreadable from main (under workflow_call github.event_name is the
+# caller's event, so the old event_name guard never fired on tag runs).
 # `save` carries the caller-side gate (e.g. the matrix skip gate).
 
 name: save native products
 description: >-
   Save build/out/<target> as the native-<target>-<native_key> cache
-  entry on runs that are neither PRs nor workflow_calls.
+  entry on refs/heads/main runs.
 
 inputs:
   target:
@@ -23,7 +24,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - if: ${{ inputs.save != 'false' && github.event_name != 'pull_request' && github.event_name != 'workflow_call' }}
+    - if: ${{ inputs.save != 'false' && github.ref == 'refs/heads/main' }}
       uses: actions/cache/save@v4
       with:
         path: build/out/${{ inputs.target }}

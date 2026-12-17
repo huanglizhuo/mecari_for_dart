@@ -10,9 +10,9 @@ This is the release procedure for `mecari_for_dart`. The release consists of:
    table in `lib/src/native_hashes.dart`.
 
 Assets on the GitHub Release are the source of truth. The hash table is
-written *after* the release exists (step 4), which is why the tag may point
+written *after* the release exists (step 6), which is why the tag may point
 at a commit *before* the hash commit: downloads are resolved by version
-number, not by commit, and the pub package content comes from the step-4
+number, not by commit, and the pub package content comes from the step-6
 commit.
 
 ## Prerequisites
@@ -21,7 +21,7 @@ commit.
   `huanglizhuo/mecari_for_dart`.
 - Dart SDK (any 3.13.x) on PATH.
 - Push access to `main` and the ability to create tags.
-- A green `ci` run on `main` for the release commit (see step 1).
+- A green `ci` run on `main` for the release commit (see step 2).
 
 CI builds every asset on GitHub-hosted runners — including the Apple
 targets, on the `xcode-27` image (macOS 27.0.1, arm64, Xcode 27.2; see
@@ -43,9 +43,8 @@ match):
 - `CHANGELOG.md` — add a `## <version>` section (the release notes are
   extracted from it by `.github/workflows/release.yml`)
 
-Commit and push to `main`, then wait for the
-[ci workflow](https://github.com/huanglizhuo/mecari_for_dart/actions/workflows/ci.yml)
-to pass.
+Commit and push to `main` (pushes do not trigger CI; the next step runs
+it manually):
 
 ```bash
 git add pubspec.yaml lib/src/release_info.dart CHANGELOG.md
@@ -53,7 +52,34 @@ git commit -m "chore: bump version to <version>"
 git push origin main
 ```
 
-### 2. Tag
+### 2. Run ci on main with `full: true` (warm the caches)
+
+Dispatch the
+[ci workflow](https://github.com/huanglizhuo/mecari_for_dart/actions/workflows/ci.yml)
+on `main` with **full** checked: Actions → ci → Run workflow → branch
+`main`, input `full`. A green run means the release inputs are fully
+exercised: every native product cache entry for this native key is now
+in place (all 10 targets plus the export/web products, written on
+`main` where the tag run below can read them — with all five Apple
+entries present, later runs request no macOS runner at all), and every
+example build (linux/web, APK, macOS/iOS) passed.
+
+### 3. Optional: release rehearsal (dry run)
+
+Dispatch the
+[release workflow](https://github.com/huanglizhuo/mecari_for_dart/actions/workflows/release.yml)
+on `main` (no inputs). It runs the exact tag-run flow — the build via
+`ci.yml` (reusing step 2's product caches; only targets whose native
+inputs changed since then are rebuilt), the product gathering, the
+packaging with the 12-asset check, and the release-notes extraction —
+but skips the tag validation (it checks that `pubspec.yaml` and
+`release_info.dart` agree) and does not create a release: the bundle is
+uploaded as the `release-dry-run` artifact (the 12 assets plus
+`SHA256SUMS`) for inspection. Inspect it, then proceed. Note that the
+dry run also deploys GitHub Pages (the called `ci` sees the caller's
+`workflow_dispatch` event).
+
+### 4. Tag
 
 ```bash
 git tag v<version>
@@ -64,15 +90,20 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`, which:
 
 - validates that the tag (without `v`) equals both the `pubspec.yaml`
   version and the `packageVersion` constant,
-- runs the full build via `ci.yml` (`workflow_call` with `full: true`,
-  so every native target is rebuilt and handed over as artifacts),
+- runs the build via `ci.yml` (`workflow_call` with `full: false` and
+  `examples: false`): every target whose product cache (written by
+  step 2) still matches the tag's native key is restored from the cache
+  — the tag run only rebuilds the targets that missed, in this run,
+  handing them over as artifacts (a full Apple hit requests no macOS
+  runner, so the release never queues for one). The `dart` job still
+  runs in full as the release gate,
 - packages the 12 assets with `tool/package_release.sh build/release`
   (failing if any target is missing) and writes `SHA256SUMS`,
 - creates a **draft** release titled `v<version>` with the CHANGELOG
   section as notes — marked `--prerelease` when the version contains a
   `-` (e.g. `0.1.0-dev.1`).
 
-### 3. Publish the draft
+### 5. Publish the draft
 
 Check the draft release
 (`gh release view v<version> --web`): all 12 assets plus `SHA256SUMS`
@@ -83,7 +114,7 @@ per native library, ~3.9 MB wasm). Then:
 gh release edit v<version> --draft=false
 ```
 
-### 4. Write the native hashes
+### 6. Write the native hashes
 
 ```bash
 dart run tool/update_native_hashes.dart --release v<version>
@@ -98,17 +129,17 @@ This downloads the release assets, verifies them, and rewrites
 `dart pub get` / `flutter pub get` resolves the prebuilt binaries without
 a local build.
 
-### 5. Publish to pub
+### 7. Publish to pub
 
 ```bash
 dart pub publish --dry-run
 dart pub publish
 ```
 
-Publish from the step-4 commit (the tag pointing at the earlier commit is
+Publish from the step-6 commit (the tag pointing at the earlier commit is
 fine).
 
-### 6. Verify the published package
+### 8. Verify the published package
 
 Install the package into a fresh app and run it on every platform you can
 reach — this is T21's post-publish verification script/report.
