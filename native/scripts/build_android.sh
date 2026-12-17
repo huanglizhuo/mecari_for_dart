@@ -65,7 +65,7 @@ OUT_DIR="$ROOT/build/out/$TARGET"
 # hiding (libc++/libc++abi from ANDROID_STL=c++_static stay local), version
 # script: only mecari_* is exported.
 LINK_COMMON="-Wl,-z,max-page-size=16384 -Wl,--gc-sections -Wl,--exclude-libs,ALL"
-SHARED_LF="$LINK_COMMON -Wl,--version-script=$ROOT/build/export/mecari_exports.map"
+SHARED_LF="$LINK_COMMON -Wl,--icf=all -Wl,--version-script=$ROOT/build/export/mecari_exports.map"
 
 # Default parallelism: the machine's core count (nproc on the Linux CI
 # runners, sysctl on macOS hosts).
