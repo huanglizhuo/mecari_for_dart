@@ -281,6 +281,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # `dart run` runs the package's build hook, which (pubspec
+          # local_build_dir) wants this host's library in build/out.
+          mkdir -p build/out/linux-x64
+          cp build/release/libmecari_for_dart-linux-x64.so build/out/linux-x64/libmecari_for_dart.so
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             dart run tool/update_native_hashes.dart --release "$GITHUB_REF_NAME"
           else
