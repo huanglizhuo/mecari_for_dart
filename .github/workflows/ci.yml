@@ -357,11 +357,13 @@ jobs:
         if: steps.gate.outputs.skip != 'true'
         run: native/scripts/test_linux.sh ${{ matrix.target }}
 
+      # Step-level gate: a skipped leg has no checkout, so the local
+      # action's action.yml is not there to load.
       - uses: ./.github/actions/save-native
+        if: steps.gate.outputs.skip != 'true'
         with:
           target: ${{ matrix.target }}
           native-key: ${{ needs.plan.outputs.native_key }}
-          save: ${{ steps.gate.outputs.skip != 'true' }}
 
       # Runs on failure too — the compiles succeeded; not on skip
       # (nothing was built, the entry would only churn).
@@ -449,11 +451,13 @@ jobs:
           MECARI_CCACHE: "1"
           NDK: ${{ runner.environment != 'self-hosted' && steps.ndk.outputs.ndk-path || '' }}
 
+      # Step-level gate: a skipped leg has no checkout, so the local
+      # action's action.yml is not there to load.
       - uses: ./.github/actions/save-native
+        if: steps.gate.outputs.skip != 'true'
         with:
           target: ${{ matrix.target }}
           native-key: ${{ needs.plan.outputs.native_key }}
-          save: ${{ steps.gate.outputs.skip != 'true' }}
 
       - name: Save ccache
         if: ${{ !cancelled() && steps.gate.outputs.skip != 'true' && github.ref == 'refs/heads/main' }}

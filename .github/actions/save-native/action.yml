@@ -3,7 +3,6 @@
 # T24: saves run only on refs/heads/main — PR and tag-ref entries are
 # unreadable from main (under workflow_call github.event_name is the
 # caller's event, so the old event_name guard never fired on tag runs).
-# `save` carries the caller-side gate (e.g. the matrix skip gate).
 
 name: save native products
 description: >-
@@ -17,14 +16,11 @@ inputs:
   native-key:
     description: plan.outputs.native_key.
     required: true
-  save:
-    description: "Caller-side gate; 'false' skips the save."
-    default: 'true'
 
 runs:
   using: composite
   steps:
-    - if: ${{ inputs.save != 'false' && github.ref == 'refs/heads/main' }}
+    - if: ${{ github.ref == 'refs/heads/main' }}
       uses: actions/cache/save@v4
       with:
         path: build/out/${{ inputs.target }}
