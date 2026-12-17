@@ -1,3 +1,19 @@
+## 0.1.0-dev.5
+
+- Significantly lower analysis memory: the native engine no longer
+  generates the lattice/accent visualization JSON the Dart API never read,
+  cutting a retained 10,000-character analysis from ~33 MiB (readings) /
+  ~120 MiB (readingsPitch) to ~1.3 MiB, and the web peak heap for the same
+  workload from ~330 MiB to the initial 64 MiB.
+- New unload API: `Mecari.unloadModel` and `Mecari.unloadModelById` free a
+  single model's memory while the engine stays usable (C ABI
+  `mecari_engine_unload_model`, native and web).
+- The example app now keeps only the currently selected model loaded
+  (unloading the others after a successful switch), releases the previous
+  analysis right before re-analyzing instead of overlapping two results,
+  and disposes the engine deterministically after a model load settles
+  when the page is left mid-load (finalizers are only a fallback).
+
 ## 0.1.0-dev.4
 
 - `MecariToken.start` and `MecariToken.end`: the token's position in the

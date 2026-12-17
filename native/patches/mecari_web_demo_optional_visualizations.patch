@@ -18,7 +18,7 @@ native/patches/export/.
 @@ -170,11 +170,18 @@
    bool HasModel(absl::string_view model_id) const;
    bool HasPronAligner() const { return pron_aligner_ != nullptr; }
- 
+
 +  // Unloads the model loaded under `model_id`; returns true when a model was
 +  // loaded and has been unloaded.
 +  bool UnloadModel(absl::string_view model_id);
@@ -33,13 +33,13 @@ native/patches/export/.
 -      absl::string_view model_id, absl::string_view raw_input) const;
 +      absl::string_view model_id, absl::string_view raw_input,
 +      bool include_visualizations = true) const;
- 
+
    // Aligns `surface` and `pronunciation` and detects trivial kana spans using
    // the loaded `PronAlignerData`.
 --- a/mecari/web_demo/mecari_web_demo_core.cc
 +++ b/mecari/web_demo/mecari_web_demo_core.cc
 @@ -629,10 +629,15 @@
- 
+
  bool MecariWebDemoEngine::HasModel(absl::string_view model_id) const {
    return models_.contains(model_id);
 +}
@@ -47,7 +47,7 @@ native/patches/export/.
 +bool MecariWebDemoEngine::UnloadModel(absl::string_view model_id) {
 +  return models_.erase(model_id) > 0;
  }
- 
+
  absl::StatusOr<WebDemoAnalysisResult> MecariWebDemoEngine::Analyze(
 -    absl::string_view model_id, absl::string_view raw_input) const {
 +    absl::string_view model_id, absl::string_view raw_input,
