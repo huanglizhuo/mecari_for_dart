@@ -253,6 +253,10 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+      # pub's validator flags an uninitialized submodule as a gitignored
+      # checked-in file (1 warning, dry run exits 65).
+      - name: Check out the upstream submodule
+        run: git submodule update --init --depth 1 third_party/mecari
 
       - name: Read pinned toolchain versions
         uses: ./.github/actions/toolchain-env
