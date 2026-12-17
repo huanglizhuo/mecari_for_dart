@@ -35,12 +35,7 @@
 # Toolchain pins live in native/toolchains.env; build/test logic in
 # native/scripts/*.sh and tool/*.sh; Bazel runs on the Docker named
 # volume (its sandbox breaks on bind mounts through the macOS Docker
-# FUSE layer — native/scripts/bazel_cache.sh shuttles it, hosted
-# runners only). Self-hosted debugging (RELEASING.md):
-# MECARI_SELF_HOSTED=true moves export, linux, android, windows-build,
-# apple, and example-apple to the ["self-hosted","mecari"] runner;
-# dart, windows-test, example-linux, example-android, and pages stay
-# hosted.
+# FUSE layer — native/scripts/bazel_cache.sh shuttles it).
 #
 # Artifacts: export, web, apple, android-arm64, android-x64,
 # linux-arm64, linux-x64, windows-x64, windows-smoke. pages deploys
@@ -209,7 +204,7 @@ jobs:
     # third_party/mecari submodule (stage.sh).
     needs: plan
     if: ${{ needs.plan.outputs.full == 'true' || needs.plan.outputs.export_hit != 'true' }}
-    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'ubuntu-24.04-arm' }}
+    runs-on: ubuntu-24.04-arm
     env:
       MECARI_DOCKER_APPLY_PATCHES: "1"
     steps:
@@ -221,12 +216,9 @@ jobs:
         id: sub
         run: echo "sha=$(git rev-parse HEAD:third_party/mecari)" >> "$GITHUB_OUTPUT"
 
-      # Hosted-only: the self-hosted runner uses its persistent volume
-      # (which may carry read-only testlogs a save would choke on).
       # T24: restore + save split with a rolling key (like ccache) —
       # actions/cache's post-save cannot be conditioned on the ref.
       - name: Restore Bazel output base
-        if: runner.environment != 'self-hosted'
         uses: actions/cache/restore@v4
         with:
           path: build/bazel-cache
@@ -236,11 +228,9 @@ jobs:
             bazel-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Restore Bazel cache into the Docker volume
-        if: runner.environment != 'self-hosted'
         run: native/scripts/bazel_cache.sh restore
 
       - name: Cache pinned build tools
-        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: .cache/tools
@@ -248,7 +238,6 @@ jobs:
 
       - uses: ./.github/actions/models
         with:
-          cache: ${{ runner.environment != 'self-hosted' }}
           key-hash: ${{ hashFiles('tool/download_models.sh') }}
 
       - name: Export the Bazel compile closure
@@ -258,13 +247,13 @@ jobs:
         run: native/scripts/build_web.sh
 
       - name: Save Bazel cache from the Docker volume
-        if: always() && runner.environment != 'self-hosted'
+        if: always()
         run: |
           native/scripts/bazel_cache.sh save
           du -sh build/bazel-cache
 
       - name: Save Bazel output base
-        if: ${{ !cancelled() && runner.environment != 'self-hosted' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v4
         with:
           path: build/bazel-cache
@@ -292,8 +281,7 @@ jobs:
   linux:
     # One matrix leg per target (T23: was one job building both
     # serially). Step-level skipping: a cached leg starts a cheap
-    # ubuntu runner whose gate step skips everything else. The x64 leg
-    # runs under Rosetta/QEMU on Apple-Silicon self-hosted hosts.
+    # ubuntu runner whose gate step skips everything else.
     needs: [plan, export]
     if: ${{ !failure() && !cancelled() }}
     strategy:
@@ -304,7 +292,7 @@ jobs:
             hosted-runner: ubuntu-24.04-arm
           - target: linux-x64
             hosted-runner: ubuntu-24.04
-    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || matrix.hosted-runner }}
+    runs-on: ${{ matrix.hosted-runner }}
     steps:
       - name: Skip when the products are cached (not full)
         id: gate
@@ -327,7 +315,7 @@ jobs:
           export-key: ${{ needs.plan.outputs.export_key }}
 
       - name: Cache pinned build tools
-        if: runner.environment != 'self-hosted' && steps.gate.outputs.skip != 'true'
+        if: steps.gate.outputs.skip != 'true'
         uses: actions/cache@v4
         with:
           path: .cache/tools
@@ -336,7 +324,6 @@ jobs:
       - uses: ./.github/actions/models
         if: steps.gate.outputs.skip != 'true'
         with:
-          cache: ${{ runner.environment != 'self-hosted' }}
           key-hash: ${{ hashFiles('tool/download_models.sh') }}
 
       - name: Restore ccache
@@ -390,7 +377,7 @@ jobs:
         include:
           - target: android-arm64
           - target: android-x64
-    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     steps:
       - name: Skip when the products are cached (not full)
         id: gate
@@ -417,11 +404,9 @@ jobs:
 
       # r28c is the release alias of NDK 28.2.13676358 (setup-ndk 404s
       # on the full version number); the alias comes from
-      # native/toolchains.env. The self-hosted macOS runner uses the
-      # machine's NDK at ~/Library/Android/sdk/ndk/28.2.13676358
-      # (build_android.sh's default via native/toolchains.env).
+      # native/toolchains.env.
       - name: Set up NDK r28c (28.2.13676358)
-        if: runner.environment != 'self-hosted' && steps.gate.outputs.skip != 'true'
+        if: steps.gate.outputs.skip != 'true'
         uses: nttld/setup-ndk@v1
         id: ndk
         with:
@@ -449,7 +434,7 @@ jobs:
         run: native/scripts/build_android.sh ${{ matrix.target }}
         env:
           MECARI_CCACHE: "1"
-          NDK: ${{ runner.environment != 'self-hosted' && steps.ndk.outputs.ndk-path || '' }}
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
 
       # Step-level gate: a skipped leg has no checkout, so the local
       # action's action.yml is not there to load.
@@ -476,7 +461,7 @@ jobs:
     # Static job (single target); job-level skip like apple.
     needs: [plan, export]
     if: ${{ !failure() && !cancelled() && (needs.plan.outputs.full == 'true' || needs.plan.outputs.windows-x64_hit != 'true') }}
-    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
 
@@ -486,7 +471,6 @@ jobs:
           export-key: ${{ needs.plan.outputs.export_key }}
 
       - name: Cache llvm-mingw toolchain
-        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: .cache/toolchains
@@ -541,7 +525,6 @@ jobs:
     # The xcode-27 image (macOS 27.0.1 arm64) ships Xcode 27.2/27.1/27.0
     # plus CMake and Ninja; Xcode >= 27 provides libc++ 22 (AGENTS.md).
     # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
-    # The self-hosted macOS runner already runs Xcode 27.2 by default.
     # Job-level skip: when ALL five Apple product caches exist and the
     # run is not full, no macOS runner is requested at all. The
     # macOS-host dart test lives here (E.3); when the caches hit, this
@@ -549,14 +532,13 @@ jobs:
     # the run that tested them.
     needs: [plan, export]
     if: ${{ !failure() && !cancelled() && (needs.plan.outputs.full == 'true' || needs.plan.outputs.apple_hit != 'true') }}
-    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'xcode-27' }}
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v5
 
       - uses: ./.github/actions/toolchain-env
 
       - name: Select Xcode ${{ env.MECARI_XCODE_VERSION }}
-        if: runner.environment != 'self-hosted'
         run: |
           sudo xcode-select -s "/Applications/Xcode_${MECARI_XCODE_VERSION}.app"
           xcodebuild -version
@@ -579,7 +561,6 @@ jobs:
 
       - uses: ./.github/actions/models
         with:
-          cache: ${{ runner.environment != 'self-hosted' }}
           key-hash: ${{ hashFiles('tool/download_models.sh') }}
 
       # One entry for the whole job (build_apple.sh keeps five separate
@@ -608,14 +589,12 @@ jobs:
         run: build/cmake-macos-arm64/mecari_smoke .cache/models
 
       - uses: dart-lang/setup-dart@v1
-        if: runner.environment != 'self-hosted'
         with:
           # The action's input is `sdk` (a wrong name like
           # dart-sdk-version is silently ignored and installs latest).
           sdk: ${{ env.MECARI_DART_SDK }}
 
       - name: Cache pub cache
-        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: ~/.pub-cache
@@ -882,10 +861,10 @@ jobs:
     # example-android). Runs only when the Apple products were rebuilt
     # in this run, example/ changed, or the run is full (T24: plus the
     # examples input) — otherwise it is skipped and no macOS runner is
-    # requested. Self-hosted mode: the local runner (its own Flutter).
+    # requested.
     needs: [plan, apple]
     if: ${{ !failure() && !cancelled() && needs.plan.outputs.examples == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.apple_hit != 'true' || needs.plan.outputs.example_changed == 'true') }}
-    runs-on: ${{ vars.MECARI_SELF_HOSTED == 'true' && fromJSON('["self-hosted","mecari"]') || 'xcode-27' }}
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v5
 
@@ -920,20 +899,17 @@ jobs:
           native-key: ${{ needs.plan.outputs.native_key }}
 
       - name: Cache pub cache
-        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: ~/.pub-cache
           key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'example/pubspec.lock') }}
 
       - uses: subosito/flutter-action@v2
-        if: runner.environment != 'self-hosted'
         with:
           flutter-version: ${{ env.MECARI_FLUTTER_VERSION }}
           cache: false
 
       - name: Select Xcode ${{ env.MECARI_XCODE_VERSION }}
-        if: runner.environment != 'self-hosted'
         run: |
           sudo xcode-select -s "/Applications/Xcode_${MECARI_XCODE_VERSION}.app"
           xcodebuild -version
@@ -948,7 +924,6 @@ jobs:
 
       - uses: ./.github/actions/models
         with:
-          cache: ${{ runner.environment != 'self-hosted' }}
           key-hash: ${{ hashFiles('tool/download_models.sh') }}
 
       - name: Fetch model assets (assets/models)

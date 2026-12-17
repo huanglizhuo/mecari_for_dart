@@ -1,3 +1,10 @@
+## 0.1.0-dev.3
+
+- Android native libraries are about 6% smaller thanks to identical code
+  folding at link time (`--icf=all`), with no measurable speed regression.
+- Releases are now published automatically to pub.dev by GitHub Actions
+  using OIDC; the package API is unchanged.
+
 ## 0.1.0-dev.2
 
 - Async model loading: `Mecari.loadModelAsync` and `Mecari.loadModelFileAsync`

@@ -2,7 +2,7 @@ name: mecari_for_dart
 description: >-
   Japanese reading and pronunciation (with pitch accent) for Dart and Flutter,
   backed by native builds of google/mecari.
-version: 0.1.0-dev.2
+version: 0.1.0-dev.3
 repository: https://github.com/huanglizhuo/mecari_for_dart
 issue_tracker: https://github.com/huanglizhuo/mecari_for_dart/issues
 topics: [japanese, furigana, pitch-accent, ffi, nlp]

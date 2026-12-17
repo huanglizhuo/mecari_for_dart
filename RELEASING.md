@@ -180,42 +180,6 @@ dart pub publish
 Publish from the hash commit (the tag pointing at the earlier commit is
 fine).
 
-## Debugging CI on a self-hosted runner
-
-When a CI job fails only on GitHub's runners, it can be debugged on the
-local Mac: the repository variable `MECARI_SELF_HOSTED` switches the build
-jobs (`export`, `linux`, `android`, `windows-build`, `apple`, and
-`example-apple`) to a self-hosted runner labeled
-`self-hosted, mecari` (macOS arm64, Xcode 27.2, Docker Desktop, NDK, Dart,
-and Flutter on PATH). `windows-test`, `example-linux`, `example-android`,
-the `dart` job (ubuntu since T23; its macOS dart test runs inside the
-`apple` job), `pages`, and the release workflow's own jobs always stay on
-GitHub-hosted runners.
-
-```bash
-gh variable set MECARI_SELF_HOSTED --body true   # switch on
-gh variable delete MECARI_SELF_HOSTED            # switch back off (default)
-```
-
-Notes:
-
-- This is for debugging on this public repository only; runs of workflows
-  that use repository variables already require approval for fork PRs, and
-  the default (variable unset) is always the GitHub-hosted labels.
-- On the self-hosted runner the toolchain setup steps are skipped and the
-  machine's own Xcode 27.2, NDK 28.2, Dart 3.13, and Flutter 3.47.8 are
-  used; the Bazel cache steps are skipped too — the Docker named volume
-  `mecari-for-dart-bazel-cache` is persistent on that machine, so there is
-  nothing to shuttle (and it may carry read-only testlogs from local
-  `bazel test` runs that a save would refuse to copy). The ccache install
-  steps still run (they `brew install ccache` if it is missing — the
-  builds pass `MECARI_CCACHE=1` since T23).
-- The runner executes at most one job at a time, and it shares that volume
-  with local development — avoid running local Bazel builds while a runner
-  job is building.
-- Turn the variable back **off** before pushing a tag: releases must be
-  built by the hosted images so the artifacts match what users get.
-
 ## Troubleshooting
 
 - **The final cherry-pick to `main` conflicts:** the package has already
