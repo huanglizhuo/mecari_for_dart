@@ -1,6 +1,6 @@
 # 任务索引与执行流程
 
-分工：**opencode + GLM 5.3**（`zai-coding-plan/glm-5.3`）负责实现；**Claude** 负责任务划分、派发、验收、提交。
+分工：**opencode + GLM 5.3** 实现 T01–T26，**Kimi Code CLI**（`kimi -p`，默认模型 kimi-for-coding）实现 T27 起的任务；**Claude** 负责任务划分、派发、验收、提交。
 
 ## 任务列表
 
@@ -31,6 +31,8 @@
 | T24 | P5 | CI 第二轮：修 Bazel 缓存保存、缓存只在 main 写、发版复用产物缓存 + 发版演练、缓存瘦身/清理 | T23 | 发版不必排 macOS runner；缓存总量 < 7 GB |
 | T25 | P6 | 模型加载提速：`loadModelAsync`/`loadModelFileAsync`（后台 isolate）+ example 改用未压缩 `.bin` | T21 | 加载不阻塞 UI；.bin 加载约快 10× |
 | T26 | P6 | 原生库瘦身：第三方模块 -Oz、热路径 -O3 + `mecari_bench` | T25 | dylib −15% 以上，速度回退 ≤5% |
+| T27 | P7 | pub.dev 自动发布（OIDC，environment `pub.dev` 审批后自动发布 release、写 hash、publish、推回 main） | T24 | 发版无需本地操作 |
+| T28 | P6 | 体积第二轮：wasm 链接 -O/-Oz（wasm-opt）+ lld `--icf=all` | T26 | wasm gzip 变小，速度回退可控 |
 | T21 | P8 | 发布后验证：从 pub.dev 安装到新 app，全平台跑通，修 README | T20 | 验证报告 |
 
 发布决定（用户 2026-12-16）：推送 GitHub；版本 `0.1.0-dev.1`；个人 Google 账号发布；不做真机测试，模拟器/本机能测的全测；Linux/Windows 能在 GitHub Actions 构建就纳入。
@@ -48,7 +50,7 @@ docs/tasks/dispatch.sh T03                      # 新任务（后台运行）
 docs/tasks/dispatch.sh T03 "验收未通过，见 docs/tasks/reviews/T03-1.md，修复后更新报告。"   # 返工，复用同名 session
 ```
 
-`dispatch.sh` 处理模型 rate limit：输出出现 429 / usage limit 等即暂停，解析 `reset at <时间>` 等到重置（解析不到则 15→30→60 分钟退避），然后用同一 session 继续；opencode 卡在重试时由 watchdog（5 分钟无输出且尾部为限流信息）终止后进入等待。退出码：0 报告已写，2 非限流原因中止，3 重试次数用尽。日志 `build/logs/<Txx>.log`。
+`dispatch.sh` 处理模型 rate limit：输出出现 429 / usage limit 等即暂停，解析 `reset at <时间>` 等到重置（解析不到则 15→30→60 分钟退避），然后用同一 session 继续；实现者卡在重试时由 watchdog（5 分钟无输出且尾部为限流信息）终止后进入等待。退出码：0 报告已写，2 非限流原因中止，3 重试次数用尽。日志 `build/logs/<Txx>.log`。
 
 ## 验收流程（Claude）
 
