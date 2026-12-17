@@ -323,7 +323,59 @@ class MecariAnalysis {
        _tokens = [
          for (final token in json['tokens'] as List)
            MecariToken.fromJson(token as Map<String, Object?>),
-       ];
+       ] {
+    _resolveUtf16Offsets();
+  }
+
+  /// Resolves [MecariToken.start] and [MecariToken.end] of the tokens
+  /// from their UTF-8 byte offsets into the original text, in one pass.
+  ///
+  /// The engine reports token spans ascending and non-overlapping, so a
+  /// single cursor over the text — its UTF-16 code unit index and its
+  /// UTF-8 byte index — resolves every boundary. The cursor counts bytes
+  /// the way the engine received them from `utf8.encode`: a surrogate
+  /// pair is 4 bytes, a lone surrogate is the 3 bytes of U+FFFD. An
+  /// offset past the end of the text (never produced by the engine)
+  /// clamps to the end.
+  void _resolveUtf16Offsets() {
+    final units = _text.codeUnits;
+    var unitIndex = 0;
+    var byteIndex = 0;
+
+    // Steps the cursor over one code point.
+    void step() {
+      final unit = units[unitIndex];
+      if (unit < 0x80) {
+        byteIndex += 1;
+        unitIndex += 1;
+      } else if (unit < 0x800) {
+        byteIndex += 2;
+        unitIndex += 1;
+      } else if (unit >= 0xD800 &&
+          unit <= 0xDBFF &&
+          unitIndex + 1 < units.length &&
+          units[unitIndex + 1] >= 0xDC00 &&
+          units[unitIndex + 1] <= 0xDFFF) {
+        byteIndex += 4;
+        unitIndex += 2;
+      } else {
+        // A BMP code point, or a lone surrogate (encoded as U+FFFD).
+        byteIndex += 3;
+        unitIndex += 1;
+      }
+    }
+
+    for (final token in _tokens) {
+      while (byteIndex < token.origByteBegin && unitIndex < units.length) {
+        step();
+      }
+      token.start = unitIndex;
+      while (byteIndex < token.origByteEnd && unitIndex < units.length) {
+        step();
+      }
+      token.end = unitIndex;
+    }
+  }
 
   /// Keeps the engine alive for as long as this analysis is reachable.
   final MecariBackend _backend;

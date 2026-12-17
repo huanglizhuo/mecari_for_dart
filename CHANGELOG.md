@@ -1,3 +1,13 @@
+## Unreleased
+
+- `MecariToken.start` and `MecariToken.end`: the token's position in the
+  original input as UTF-16 code unit offsets, so that
+  `analysis.text.substring(token.start, token.end) == token.surface`. They
+  are resolved once from the engine's UTF-8 byte offsets
+  (`origByteBegin`/`origByteEnd`) when the analysis is decoded, and work
+  on normalized input (full-width digits, half-width kana, ...) as well as
+  on text with surrogate pairs (emoji).
+
 ## 0.1.0-dev.3
 
 - Android native libraries are about 6% smaller thanks to identical code

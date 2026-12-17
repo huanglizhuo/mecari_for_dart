@@ -141,6 +141,8 @@ class MecariToken {
       normByteBegin = json['normByteBegin'] as int,
       normByteEnd = json['normByteEnd'] as int,
       isSemiotic = json['isSemiotic'] as bool,
+      start = 0,
+      end = 0,
       pronParts = [
         for (final part in json['pronParts'] as List)
           PronPart.fromJson(part as Map<String, Object?>),
@@ -161,6 +163,22 @@ class MecariToken {
 
   /// End (exclusive) of [surface] as a byte offset into the original input.
   int origByteEnd;
+
+  /// Start of [surface] in the original input, as a UTF-16 code unit
+  /// offset: `analysis.text.substring(token.start, token.end)` is
+  /// exactly [surface].
+  ///
+  /// This is the index unit of [String.substring], [String.indexOf] and
+  /// [String.codeUnitAt] (a character outside the BMP counts as two). The
+  /// engine reports positions in the original text as UTF-8 byte offsets
+  /// ([origByteBegin]); the analysis converts them to this index unit
+  /// once, when it is decoded. Stays 0 on a token decoded with
+  /// [MecariToken.fromJson] directly; use [MecariAnalysis.tokens].
+  int start;
+
+  /// End (exclusive) of [surface] in the original input, as a UTF-16 code
+  /// unit offset (see [start]).
+  int end;
 
   /// Start of [normalizedSurface] as a byte offset into the normalized text.
   int normByteBegin;
