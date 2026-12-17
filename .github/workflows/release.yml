@@ -1,4 +1,4 @@
-# T14/T24: draft GitHub Release with the prebuilt assets.
+# T14/T24/T27: GitHub Release and automated pub.dev publishing.
 #
 # Triggered by pushing a v* tag, or manually (workflow_dispatch) as a
 # rehearsal of the whole release. The build jobs are reused from ci.yml
@@ -7,18 +7,18 @@
 # native key still matches, only misses are built in this run (a full
 # Apple hit requests no macOS runner at all; the dart job still gates
 # the release) — and examples: false (the example jobs ran on main
-# before tagging, see RELEASING.md). This workflow only validates the
-# tag, gathers the products into build/out via
+# before tagging, see RELEASING.md). This workflow validates the tag,
+# gathers the products into build/out via
 # .github/actions/native-products (the product cache, falling back to
 # this run's artifacts), packages them with tool/package_release.sh,
-# and creates a draft release. Publishing to pub happens manually
-# afterwards (see RELEASING.md).
+# and uploads build/release as release-bundle. A tag run also creates
+# a draft release; its publish job waits for the pub.dev environment,
+# publishes the release and package, and pushes the hashes to main.
 #
-# The dry run (dispatch on main) runs everything the tag run does but
-# skips the tag validation (it checks that pubspec.yaml and
-# release_info.dart agree instead), extracts the CHANGELOG section for
-# the pubspec version, and uploads build/release as the release-dry-run
-# artifact instead of creating the draft release.
+# The dry run (dispatch on main) checks pubspec.yaml against
+# release_info.dart instead of validating a tag, skips the draft release,
+# and runs the publish job through dart pub publish --dry-run using the
+# local bundle. It never publishes to GitHub/pub.dev or pushes to main.
 
 name: release
 
@@ -236,9 +236,88 @@ jobs:
           esac
           gh release create "$TAG" "${args[@]}" build/release/*
 
-      - name: Upload the dry-run bundle (release rehearsal)
-        if: github.ref_type != 'tag'
+      - name: Upload the release bundle
         uses: ./.github/actions/upload-out
         with:
-          name: release-dry-run
+          name: release-bundle
           path: build/release
+
+  publish:
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+    environment: ${{ github.ref_type == 'tag' && 'pub.dev' || '' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Read pinned toolchain versions
+        uses: ./.github/actions/toolchain-env
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: ${{ env.MECARI_DART_SDK }}
+
+      - name: Install dependencies
+        run: dart pub get --no-example
+
+      - name: Download the release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: build/release
+
+      - name: Publish the GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false
+
+      - name: Write native hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            dart run tool/update_native_hashes.dart --release "$GITHUB_REF_NAME"
+          else
+            dart run tool/update_native_hashes.dart --dir build/release
+          fi
+
+      - name: Commit native hashes
+        id: hashes
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- lib/src/native_hashes.dart; then
+            echo "sha=" >> "$GITHUB_OUTPUT"
+          else
+            VERSION="$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml)"
+            git add lib/src/native_hashes.dart
+            git commit -m "chore: native hashes for v${VERSION}"
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+          git status --short
+          test -z "$(git status --porcelain)"
+
+      - name: Check the pub.dev package
+        run: dart pub publish --dry-run
+
+      - name: Publish to pub.dev
+        if: github.ref_type == 'tag'
+        run: dart pub publish --force
+
+      - name: Push native hashes to main
+        if: github.ref_type == 'tag' && steps.hashes.outputs.sha != ''
+        env:
+          HASH_COMMIT: ${{ steps.hashes.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          git checkout -B main origin/main
+          git cherry-pick "$HASH_COMMIT"
+          git push origin main

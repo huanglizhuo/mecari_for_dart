@@ -10,10 +10,10 @@ This is the release procedure for `mecari_for_dart`. The release consists of:
    table in `lib/src/native_hashes.dart`.
 
 Assets on the GitHub Release are the source of truth. The hash table is
-written *after* the release exists (step 6), which is why the tag may point
+written *after* the release is public (step 5), which is why the tag points
 at a commit *before* the hash commit: downloads are resolved by version
-number, not by commit, and the pub package content comes from the step-6
-commit.
+number, not by commit, and the pub package content comes from the publish
+job's hash commit.
 
 ## Prerequisites
 
@@ -22,6 +22,13 @@ commit.
 - Dart SDK (any 3.13.x) on PATH.
 - Push access to `main` and the ability to create tags.
 - A green `ci` run on `main` for the release commit (see step 2).
+- Automated publishing enabled for `mecari_for_dart` on pub.dev with:
+  - repository `huanglizhuo/mecari_for_dart`,
+  - tag pattern `v{{version}}`, and
+  - GitHub environment `pub.dev`.
+- A GitHub environment named `pub.dev`. Its optional required reviewers are
+  the manual approval gate; without reviewers, publishing proceeds without
+  waiting for approval.
 
 CI builds every asset on GitHub-hosted runners — including the Apple
 targets, on the `xcode-27` image (macOS 27.0.1, arm64, Xcode 27.2; see
@@ -73,11 +80,14 @@ on `main` (no inputs). It runs the exact tag-run flow — the build via
 inputs changed since then are rebuilt), the product gathering, the
 packaging with the 12-asset check, and the release-notes extraction —
 but skips the tag validation (it checks that `pubspec.yaml` and
-`release_info.dart` agree) and does not create a release: the bundle is
-uploaded as the `release-dry-run` artifact (the 12 assets plus
-`SHA256SUMS`) for inspection. Inspect it, then proceed. Note that the
-dry run also deploys GitHub Pages (the called `ci` sees the caller's
-`workflow_dispatch` event).
+`release_info.dart` agree) and does not create a release. The bundle is
+uploaded as the `release-bundle` artifact (the 12 assets plus
+`SHA256SUMS`). The `publish` job then writes hashes with `--dir
+build/release`, commits any hash change locally, and stops after
+`dart pub publish --dry-run`: it does not publish a release or package and
+does not push to `main`. Inspect the artifact and dry-run output, then
+proceed. Note that the dry run also deploys GitHub Pages (the called `ci`
+sees the caller's `workflow_dispatch` event).
 
 ### 4. Tag
 
@@ -101,20 +111,51 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`, which:
   (failing if any target is missing) and writes `SHA256SUMS`,
 - creates a **draft** release titled `v<version>` with the CHANGELOG
   section as notes — marked `--prerelease` when the version contains a
-  `-` (e.g. `0.1.0-dev.1`).
+  `-` (e.g. `0.1.0-dev.1`), and uploads the same assets as the
+  `release-bundle` artifact for the `publish` job.
 
-### 5. Publish the draft
+### 5. Approve automated publishing
 
 Check the draft release
 (`gh release view v<version> --web`): all 12 assets plus `SHA256SUMS`
 must be present, and the sizes should be in the usual range (~4–5.5 MB
-per native library, ~3.9 MB wasm). Then:
+per native library, ~3.9 MB wasm). Then open the release run in Actions
+and approve the waiting `publish` job for the `pub.dev` environment.
+Approving the environment confirms the draft review. If the environment
+has no required reviewers, the job proceeds automatically without waiting.
+
+After approval, the job automatically:
+
+1. makes the GitHub Release public so users' build hooks can download it,
+2. writes `lib/src/native_hashes.dart` from the published release assets
+   and commits that file as `github-actions[bot]` on the tag's detached
+   HEAD (skipping the commit if the hashes are unchanged),
+3. runs `dart pub publish --dry-run`, then publishes to pub.dev with OIDC
+   via `dart pub publish --force`, and
+4. cherry-picks the hash commit onto the latest `main` and pushes it.
+
+pub.dev accepts automated publishing only from a workflow triggered by a
+tag push, with a tag equal to `v<pubspec version>`. `dart-lang/setup-dart`
+configures the OIDC credential because the job has `id-token: write`.
+Workflow-dispatch rehearsals never publish or push.
+
+### 6. Verify the published package
+
+Install the package into a fresh app and run it on every platform you can
+reach — this is T21's post-publish verification script/report.
+
+## Manual fallback
+
+Use this flow if OIDC fails or a local pub.dev release is needed. Local
+`dart pub publish` remains supported.
+
+### 1. Publish the draft
 
 ```bash
 gh release edit v<version> --draft=false
 ```
 
-### 6. Write the native hashes
+### 2. Write and push the native hashes
 
 ```bash
 dart run tool/update_native_hashes.dart --release v<version>
@@ -129,20 +170,15 @@ This downloads the release assets, verifies them, and rewrites
 `dart pub get` / `flutter pub get` resolves the prebuilt binaries without
 a local build.
 
-### 7. Publish to pub
+### 3. Publish to pub.dev
 
 ```bash
 dart pub publish --dry-run
 dart pub publish
 ```
 
-Publish from the step-6 commit (the tag pointing at the earlier commit is
+Publish from the hash commit (the tag pointing at the earlier commit is
 fine).
-
-### 8. Verify the published package
-
-Install the package into a fresh app and run it on every platform you can
-reach — this is T21's post-publish verification script/report.
 
 ## Debugging CI on a self-hosted runner
 
@@ -182,14 +218,20 @@ Notes:
 
 ## Troubleshooting
 
+- **The final cherry-pick to `main` conflicts:** the package has already
+  been published. Resolve the hash commit onto the latest `main` manually
+  and push it; do not publish the same version again.
+- **OIDC publishing fails:** use the manual fallback above after checking
+  whether the release was made public and whether pub.dev accepted the
+  package.
 - **The release workflow failed after creating a partial draft:**
   delete the draft (`gh release delete v<version>`), delete the tag if
   needed (`git push origin :refs/tags/v<version>`), fix the problem on
   `main`, re-tag.
 - **A build job failed on the tag but passed on `main`:** usually a
   flaky runner or network. Re-run the failed jobs
-  (`gh run rerun <run-id> --failed`); the draft is only created at the
-  very end of the workflow.
+  (`gh run rerun <run-id> --failed`); the draft is only created after all
+  build jobs pass.
 - **`gh release create` fails with "release already exists":** a draft
   from an earlier attempt is still there — inspect it with
   `gh release view v<version>` before deleting.
