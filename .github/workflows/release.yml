@@ -145,10 +145,25 @@ jobs:
         with:
           target: linux-x64
           native-key: ${{ needs.build.outputs.native_key }}
-      - uses: ./.github/actions/native-products
+      # windows-x64 is saved together with the smoke exe (windows-test
+      # runs it), so its entry has two paths: restore with both, or the
+      # cache version does not match.
+      - name: Restore windows-x64 products from cache
+        id: native_windows
+        uses: actions/cache/restore@v4
         with:
-          target: windows-x64
-          native-key: ${{ needs.build.outputs.native_key }}
+          path: |
+            build/out/windows-x64
+            build/cmake-windows-x64/mecari_smoke.exe
+          key: native-windows-x64-${{ needs.build.outputs.native_key }}
+          enableCrossOsArchive: true
+      - name: Download windows-x64 artifact
+        if: steps.native_windows.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: build/out
+          merge-multiple: true
       - uses: ./.github/actions/native-products
         with:
           web: true

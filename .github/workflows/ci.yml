@@ -157,37 +157,37 @@ jobs:
       # Lookup-only probes; a PR run sees the default branch's entries.
       - id: probe_export
         uses: ./.github/actions/probe-cache
-        with: {key: "export-${{ steps.keys.outputs.export_key }}"}
+        with: {key: "export-${{ steps.keys.outputs.export_key }}", path: "build/export\nbuild/out/web"}
       - id: probe_macos_arm64
         uses: ./.github/actions/probe-cache
-        with: {key: "native-macos-arm64-${{ steps.keys.outputs.native_key }}"}
+        with: {key: "native-macos-arm64-${{ steps.keys.outputs.native_key }}", path: "build/out/macos-arm64"}
       - id: probe_macos_x64
         uses: ./.github/actions/probe-cache
-        with: {key: "native-macos-x64-${{ steps.keys.outputs.native_key }}"}
+        with: {key: "native-macos-x64-${{ steps.keys.outputs.native_key }}", path: "build/out/macos-x64"}
       - id: probe_ios_arm64
         uses: ./.github/actions/probe-cache
-        with: {key: "native-ios-arm64-${{ steps.keys.outputs.native_key }}"}
+        with: {key: "native-ios-arm64-${{ steps.keys.outputs.native_key }}", path: "build/out/ios-arm64"}
       - id: probe_ios_sim_arm64
         uses: ./.github/actions/probe-cache
-        with: {key: "native-ios-sim-arm64-${{ steps.keys.outputs.native_key }}"}
+        with: {key: "native-ios-sim-arm64-${{ steps.keys.outputs.native_key }}", path: "build/out/ios-sim-arm64"}
       - id: probe_ios_sim_x64
         uses: ./.github/actions/probe-cache
-        with: {key: "native-ios-sim-x64-${{ steps.keys.outputs.native_key }}"}
+        with: {key: "native-ios-sim-x64-${{ steps.keys.outputs.native_key }}", path: "build/out/ios-sim-x64"}
       - id: probe_android_arm64
         uses: ./.github/actions/probe-cache
-        with: {key: "native-android-arm64-${{ steps.keys.outputs.native_key }}"}
+        with: {key: "native-android-arm64-${{ steps.keys.outputs.native_key }}", path: "build/out/android-arm64"}
       - id: probe_android_x64
         uses: ./.github/actions/probe-cache
-        with: {key: "native-android-x64-${{ steps.keys.outputs.native_key }}"}
+        with: {key: "native-android-x64-${{ steps.keys.outputs.native_key }}", path: "build/out/android-x64"}
       - id: probe_linux_arm64
         uses: ./.github/actions/probe-cache
-        with: {key: "native-linux-arm64-${{ steps.keys.outputs.native_key }}"}
+        with: {key: "native-linux-arm64-${{ steps.keys.outputs.native_key }}", path: "build/out/linux-arm64"}
       - id: probe_linux_x64
         uses: ./.github/actions/probe-cache
-        with: {key: "native-linux-x64-${{ steps.keys.outputs.native_key }}"}
+        with: {key: "native-linux-x64-${{ steps.keys.outputs.native_key }}", path: "build/out/linux-x64"}
       - id: probe_windows_x64
         uses: ./.github/actions/probe-cache
-        with: {key: "native-windows-x64-${{ steps.keys.outputs.native_key }}"}
+        with: {key: "native-windows-x64-${{ steps.keys.outputs.native_key }}", path: "build/out/windows-x64\nbuild/cmake-windows-x64/mecari_smoke.exe"}
 
       - name: Aggregate the five Apple target hits
         id: apple
