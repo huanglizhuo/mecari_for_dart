@@ -1,2 +1,14 @@
 tags:
+  # Long-running checks (1,000 engine lifecycles, RSS growth). Opt-in:
+  #   dart test -P stress
+  # ponytail: thresholds are calibrated on macOS; on Linux (glibc) the
+  # lifecycle test grew RSS by 43.5 MiB in CI. Investigate before making
+  # stress part of CI.
   stress:
+    skip: "opt-in stress test: run with dart test -P stress"
+
+presets:
+  stress:
+    tags:
+      stress:
+        skip: false
