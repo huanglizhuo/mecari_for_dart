@@ -1030,6 +1030,9 @@ jobs:
     # uploading job did not see the just-uploaded github-pages artifact
     # ("No artifacts named github-pages"), three runs in a row.
     needs: pages
+    # Explicit: the default success() also fails on skipped ancestors
+    # (export/example jobs skipped on cache hits), which skipped this job.
+    if: ${{ !cancelled() && needs.pages.result == 'success' }}
     runs-on: ubuntu-24.04
     # Job-level permissions replace the workflow-level `contents: read`
     # (unspecified scopes become none): Pages deployment, OIDC.
