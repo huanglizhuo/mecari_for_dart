@@ -100,7 +100,7 @@ docker run --rm \
     # in the container at /root/.pub-cache). tool/ holds libraries that
     # test/update_native_hashes_test.dart imports.
     mkdir -p /tmp/work/build/out /tmp/work/.cache
-    cp -a /work/pubspec.yaml /work/analysis_options.yaml /work/lib /work/test /work/hook /work/tool /tmp/work/
+    cp -a /work/pubspec.yaml /work/analysis_options.yaml /work/dart_test.yaml /work/lib /work/test /work/hook /work/tool /tmp/work/
     cp -a /work/build/out/$MECARI_TARGET /tmp/work/build/out/
     cp -a /work/.cache/models /tmp/work/.cache/
     cd /tmp/work
