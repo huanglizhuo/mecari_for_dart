@@ -32,5 +32,5 @@ const Map<String, String> nativeHashes = <String, String>{
   'web-wasm':
       'b9de2e5cc81aead88e9442e0caf03a904da77e205572c83dabd3fe1430b26819',
   'windows-x64':
-      '7a826c28cf40c6b9b4c5a332e3f08e17325ed7a9e899719f8a3acb909c79fccd',
+      'c2fcf49d5c518113e3737d98968c8ffee75c552a3e455484f5136bcacf0e457d',
 };
