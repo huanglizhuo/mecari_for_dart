@@ -33,6 +33,7 @@
 | T26 | P6 | 原生库瘦身：第三方模块 -Oz、热路径 -O3 + `mecari_bench` | T25 | dylib −15% 以上，速度回退 ≤5% |
 | T27 | P7 | pub.dev 自动发布（OIDC，environment `pub.dev` 审批后自动发布 release、写 hash、publish、推回 main） | T24 | 发版无需本地操作 |
 | T28 | P6 | 体积第二轮：wasm 链接 -O/-Oz（wasm-opt）+ lld `--icf=all` | T26 | wasm gzip 变小，速度回退可控 |
+| T29 | P7 | 删除自托管 runner 开关 + 准备 0.1.0-dev.3（版本号、CHANGELOG） | T27, T28 | 发 dev.3，首次验证 OIDC 自动发布 |
 | T21 | P8 | 发布后验证：从 pub.dev 安装到新 app，全平台跑通，修 README | T20 | 验证报告 |
 
 发布决定（用户 2026-12-16）：推送 GitHub；版本 `0.1.0-dev.1`；个人 Google 账号发布；不做真机测试，模拟器/本机能测的全测；Linux/Windows 能在 GitHub Actions 构建就纳入。
