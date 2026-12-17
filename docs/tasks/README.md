@@ -1,6 +1,6 @@
 # 任务索引与执行流程
 
-分工：**opencode + GLM 5.3** 实现 T01–T26，**Kimi Code CLI**（`kimi -p`，默认模型 kimi-for-coding）实现 T27 起的任务；**Claude** 负责任务划分、派发、验收、提交。
+分工：**opencode + GLM 5.3** 实现 T01–T26，**Kimi Code CLI**（`kimi -p`，默认模型 kimi-for-coding）实现 T27–T29；T30–T31 按用户指定由 **opencode + GLM 5.3** 实现、Kimi 规划和验收。 reviewer 负责验收、提交。
 
 ## 任务列表
 
@@ -34,6 +34,8 @@
 | T27 | P7 | pub.dev 自动发布（OIDC，environment `pub.dev` 审批后自动发布 release、写 hash、publish、推回 main） | T24 | 发版无需本地操作 |
 | T28 | P6 | 体积第二轮：wasm 链接 -O/-Oz（wasm-opt）+ lld `--icf=all` | T26 | wasm gzip 变小，速度回退可控 |
 | T29 | P7 | 删除自托管 runner 开关 + 准备 0.1.0-dev.3（版本号、CHANGELOG） | T27, T28 | 发 dev.3，首次验证 OIDC 自动发布 |
+| T30 | P8 | 原生内存优化：关闭无用 visualization + 单模型卸载 | 0.1.0-dev.4 | 长文本内存达标，Native/Web C ABI + 冒烟测试 |
+| T31 | P8 | Dart/Flutter 内存生命周期：unload bindings + example 优化 | T30 | Native/Web unload API、example 单模型与确定性清理 |
 | T21 | P8 | 发布后验证：从 pub.dev 安装到新 app，全平台跑通，修 README | T20 | 验证报告 |
 
 发布决定（用户 2026-12-16）：推送 GitHub；版本 `0.1.0-dev.1`；个人 Google 账号发布；不做真机测试，模拟器/本机能测的全测；Linux/Windows 能在 GitHub Actions 构建就纳入。

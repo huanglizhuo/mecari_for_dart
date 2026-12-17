@@ -64,6 +64,9 @@ MECARI_API int32_t mecari_engine_load_pron_aligner_file(MecariEngine* engine, co
                                                         char** error_out);
 MECARI_API bool mecari_engine_has_model(const MecariEngine* engine, const char* model_id);
 MECARI_API bool mecari_engine_has_pron_aligner(const MecariEngine* engine);
+/* Unloads model_id; returns true if it was loaded. Must not run concurrently
+ * with other calls on the same engine. Existing analyses remain owned by the caller. */
+MECARI_API bool mecari_engine_unload_model(MecariEngine* engine, const char* model_id);
 
 /* text: UTF-8 bytes (not necessarily NUL-terminated). */
 MECARI_API int32_t mecari_engine_analyze(const MecariEngine* engine, const char* model_id,

@@ -335,4 +335,81 @@ void main() {
       expect(a.tokens.first.pronunciation, 'とうきょう');
     }, skip: modelsSkip);
   });
+
+  group('model unloading', () {
+    test(
+      'unload unloads once, analyze fails without the model, reload restores',
+      () async {
+        final fresh = await Mecari.create(moduleUrl: moduleUrl);
+        addTearDown(fresh.dispose);
+        fresh.loadModel(
+          MecariModel.readings,
+          await modelBytes(MecariModel.readings.fileName),
+        );
+        expect(fresh.hasModel(MecariModel.readings), isTrue);
+        expect(fresh.unloadModel(MecariModel.readings), isTrue);
+        expect(fresh.hasModel(MecariModel.readings), isFalse);
+        // A repeat unload reports that nothing was unloaded.
+        expect(fresh.unloadModel(MecariModel.readings), isFalse);
+
+        // Analyzing without the model fails like before the first load.
+        expect(
+          () => fresh.analyze('東京へ行く', model: MecariModel.readings),
+          throwsA(
+            isA<MecariException>()
+                .having((e) => e.code, 'code', greaterThan(0))
+                .having(
+                  (e) => e.message,
+                  'message',
+                  contains('Model is not loaded'),
+                ),
+          ),
+        );
+
+        // Reloading the model restores the golden readings.
+        fresh.loadModel(
+          MecariModel.readings,
+          await modelBytes(MecariModel.readings.fileName),
+        );
+        expect(fresh.hasModel(MecariModel.readings), isTrue);
+        final a = fresh.analyze('東京へ行く', model: MecariModel.readings);
+        // The analysis is disposed before the engine (addTearDown above).
+        addTearDown(a.dispose);
+        expect(a.tokens.first.pronunciation, 'とうきょう');
+        expect(a.tokens.firstWhere((t) => t.surface == 'へ').pronunciation, 'へ');
+      },
+      skip: modelsSkip,
+    );
+
+    test('unloadModelById returns false for an unknown id', () async {
+      final fresh = await Mecari.create(moduleUrl: moduleUrl);
+      addTearDown(fresh.dispose);
+      expect(fresh.unloadModelById('mecari_no_such_model'), isFalse);
+    });
+
+    test('unload throws StateError after dispose and during a load', () async {
+      final disposed = await Mecari.create(moduleUrl: moduleUrl);
+      disposed.dispose();
+      expect(
+        () => disposed.unloadModel(MecariModel.readings),
+        throwsStateError,
+      );
+      expect(
+        () => disposed.unloadModelById('mecari_readings'),
+        throwsStateError,
+      );
+
+      final loading = await Mecari.create(moduleUrl: moduleUrl);
+      addTearDown(loading.dispose);
+      final load = loading.loadModelAsync(
+        MecariModel.readings,
+        await modelBytes(MecariModel.readings.fileName),
+      );
+      // While the load is in flight, unload throws StateError.
+      expect(() => loading.unloadModel(MecariModel.readings), throwsStateError);
+      await load;
+      // After the load completed, unload works again.
+      expect(loading.unloadModel(MecariModel.readings), isTrue);
+    }, skip: modelsSkip);
+  });
 }

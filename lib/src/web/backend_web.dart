@@ -126,6 +126,9 @@ extension type _WasmModule._(JSObject _) implements JSObject {
   @JS('_mecari_engine_has_model')
   external int engineHasModel(int engine, int modelId);
 
+  @JS('_mecari_engine_unload_model')
+  external int engineUnloadModel(int engine, int modelId);
+
   @JS('_mecari_engine_has_pron_aligner')
   external int engineHasPronAligner(int engine);
 
@@ -416,6 +419,15 @@ final class MecariBackendWeb implements MecariBackend {
     return _withUtf8(
       modelId,
       (ptr) => _module.engineHasModel(engine, ptr) != 0,
+    );
+  }
+
+  @override
+  bool unloadModel(String modelId) {
+    final engine = _engine!;
+    return _withUtf8(
+      modelId,
+      (ptr) => _module.engineUnloadModel(engine, ptr) != 0,
     );
   }
 

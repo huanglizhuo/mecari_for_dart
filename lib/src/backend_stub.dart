@@ -61,6 +61,11 @@ abstract interface class MecariBackend {
   /// Whether the model [modelId] is loaded.
   bool hasModel(String modelId);
 
+  /// Unloads the model [modelId]; returns whether it was loaded. Must not
+  /// run concurrently with other calls on the same engine. Existing
+  /// analyses stay alive (owned by the caller, not the engine).
+  bool unloadModel(String modelId);
+
   /// Whether the pronunciation aligner is loaded.
   bool get hasPronAligner;
 

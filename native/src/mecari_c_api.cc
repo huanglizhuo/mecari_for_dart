@@ -269,6 +269,11 @@ bool mecari_engine_has_pron_aligner(const MecariEngine* engine) {
   return engine != nullptr && engine->engine.HasPronAligner();
 }
 
+bool mecari_engine_unload_model(MecariEngine* engine, const char* model_id) {
+  return engine != nullptr && model_id != nullptr &&
+         engine->engine.UnloadModel(model_id);
+}
+
 int32_t mecari_engine_analyze(const MecariEngine* engine, const char* model_id,
                               const char* text, size_t text_size,
                               MecariAnalysis** analysis_out, char** error_out) {
@@ -284,8 +289,9 @@ int32_t mecari_engine_analyze(const MecariEngine* engine, const char* model_id,
   if (absl::Status s = EnsureIcuDataInitialized(); !s.ok()) {
     return ToCResult(s, error_out);
   }
-  absl::StatusOr<WebDemoAnalysisResult> result =
-      engine->engine.Analyze(model_id, absl::string_view(text, text_size));
+  absl::StatusOr<WebDemoAnalysisResult> result = engine->engine.Analyze(
+      model_id, absl::string_view(text, text_size),
+      /*include_visualizations=*/false);
   if (!result.ok()) {
     return ToCResult(result.status(), error_out);
   }

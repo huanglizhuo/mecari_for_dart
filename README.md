@@ -97,6 +97,28 @@ roughly 10× faster with a lower peak memory footprint (`xz -dk <file>.bin.xz`
 decompresses one), and APK/IPA/zip packaging compresses app assets anyway.
 In Flutter apps, load models with `loadModelAsync`/`loadModelFileAsync`, which
 run the load in a background isolate so the UI isolate does not drop frames.
+
+### Memory: only load the models you need
+
+Every loaded model stays in the engine's native memory until the engine
+itself is disposed (readings ≈ 19 MiB, pitch variants ≈ 29 MiB each). Load
+only what you use, and when an app moves between models, unload the old one
+with `unloadModel` — the model's memory is freed immediately while the
+engine stays usable for the remaining models (only the ~1.4 MiB ICU data is
+process-wide and never recovered):
+
+```dart
+await mecari.loadModelAsync(MecariModel.pronsPitch, bytes);
+// later, when the user switches models:
+mecari.unloadModel(MecariModel.readings); // false if it was not loaded
+```
+
+Unloading, like loading, must not run concurrently with other calls on the
+same engine; it throws `StateError` while an async load is in progress and
+after `dispose`. Existing analyses are unaffected — dispose them yourself,
+before the engine. `unloadModelById` is the `loadModelById` counterpart for
+ids beyond the known `MecariModel`s.
+
 The package also ships
 `tool/download_models.sh` (inside the pub cache, e.g.
 `~/.pub-cache/hosted/pub.dev/mecari_for_dart-<version>/tool/`) which
@@ -133,10 +155,17 @@ Future<void> main() async {
     }
   }
 
-  analysis.dispose(); // or rely on the finalizer
+  analysis.dispose(); // analyses first; the engine never cascades to them
   mecari.dispose();
 }
 ```
+
+Dispose analyses before the engine. `Mecari.dispose()` and `unloadModel`
+never free analyses — an analysis still alive afterwards keeps its native
+memory until its (best-effort) finalizer runs, and the C ABI requires an
+analysis not to outlive its engine. Finalizers are a safety net only; treat
+explicit `dispose` as the release path and nest it in a `finally` like
+above.
 
 `analyze()` normalizes the input first (e.g. full-width digits). Each token
 has UTF-16 code unit offsets into the **original** input, which are the index

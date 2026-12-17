@@ -21,7 +21,24 @@ OVERLAY="$STAGE/mecari_for_dart"
 mkdir -p "$STAGE"
 rsync -a --delete --exclude .git --exclude 'bazel-*' "$SRC/" "$STAGE/"
 
-# 2. Our overlay (C ABI sources + Bazel BUILD; created in T03 — missing
+# 2. T30: apply our upstream patch (optional Analyze visualizations +
+#    single-model unload) to the staged copy — third_party/mecari itself is
+#    never modified. Idempotent like apply_export_patches.sh: rsync above
+#    normally restores the pristine files (patched files differ in size or
+#    mtime), so this is a safety net for re-runs.
+UPSTREAM_PATCH="$ROOT/native/patches/mecari_web_demo_optional_visualizations.patch"
+if [ ! -f "$UPSTREAM_PATCH" ]; then
+  echo "stage.sh: missing $UPSTREAM_PATCH" >&2
+  exit 1
+fi
+if patch -p1 -R -s -f --dry-run -d "$STAGE" < "$UPSTREAM_PATCH" >/dev/null 2>&1; then
+  echo "upstream patch already applied: ${UPSTREAM_PATCH##*/}"
+else
+  patch -p1 -s -f -d "$STAGE" < "$UPSTREAM_PATCH"
+  echo "upstream patch applied: ${UPSTREAM_PATCH##*/}"
+fi
+
+# 3. Our overlay (C ABI sources + Bazel BUILD; created in T03 — missing
 #    items are skipped). Copied fresh each run (step 1 removed the previous
 #    overlay, which is not part of the upstream tree).
 if [ -f "$ROOT/native/bazel/BUILD" ]; then
@@ -41,12 +58,12 @@ for dir in include src test; do
   fi
 done
 
-# 3. Replace the gloop patch referenced by upstream MODULE.bazel with our
+# 4. Replace the gloop patch referenced by upstream MODULE.bazel with our
 #    portable version (same file name, so MODULE.bazel needs no change).
 mkdir -p "$STAGE/ci"
 cp "$ROOT/native/patches/gloop_portable.patch" "$STAGE/ci/gloop_emscripten.patch"
 
-# 4. Pin Bazel version for bazelisk.
+# 5. Pin Bazel version for bazelisk.
 printf '9.x\n' > "$STAGE/.bazelversion"
 
 echo "staged upstream + overlay -> $STAGE"

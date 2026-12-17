@@ -242,6 +242,60 @@ const main = async () => {
   mod._mecari_analysis_free(analysis);
   analysis = 0;
 
+  /* 6b. Single-model unload (T30). */
+  {
+    const idPtr = allocUtf8('mecari_readings');
+    check(mod._mecari_engine_unload_model(engine, idPtr) === 1,
+          'unload_model(mecari_readings) returns true');
+    check(mod._mecari_engine_has_model(engine, idPtr) === 0,
+          'has_model(mecari_readings) is false after unload');
+    check(mod._mecari_engine_unload_model(engine, idPtr) === 0,
+          'unload_model(mecari_readings) again returns false');
+    mod._free(idPtr);
+  }
+  {
+    const bogusPtr = allocUtf8('no_such_model');
+    check(mod._mecari_engine_unload_model(engine, bogusPtr) === 0,
+          'unload_model(unknown id) returns false');
+    mod._free(bogusPtr);
+  }
+  {
+    const idPtr = allocUtf8('mecari_readings');
+    const textPtr = allocUtf8(input);
+    const code = mod._mecari_engine_analyze(
+        engine, idPtr, textPtr, inputBytes, analysisSlot, errSlot);
+    check(code !== 0, 'analyze after unload returns non-zero');
+    check(readPtr(analysisSlot) === 0, 'analysis_out is NULL after unload failure');
+    check((takeErr() ?? '').includes('Model is not loaded'),
+          "analyze after unload error contains 'Model is not loaded'");
+    mod._free(textPtr);
+    mod._free(idPtr);
+  }
+  r = await loadBytes('mecari_readings.bin.xz', 'mecari_readings', (data, size, id) =>
+      mod._mecari_engine_load_model(engine, id, data, size, errSlot));
+  check(r.code === 0, 'reload_model(mecari_readings bytes) succeeds');
+  {
+    const idPtr = allocUtf8('mecari_readings');
+    check(mod._mecari_engine_has_model(engine, idPtr) === 1,
+          'has_model(mecari_readings) is true after reload');
+    mod._free(idPtr);
+  }
+  r = analyze('mecari_readings');
+  check(r.code === 0 && r.analysis !== 0,
+        'analyze 東京へ行く after reload succeeds');
+  if (r.analysis !== 0) {
+    const reloadJson = takeString(mod._mecari_analysis_to_json(r.analysis));
+    if (reloadJson !== null) {
+      check(reloadJson.includes('"とうきょう"'),
+            'after reload: contains とうきょう');
+      check(reloadJson.includes('"pronunciation":"へ"'),
+            'after reload: へ token pron is へ');
+      check(reconstructsInput(reloadJson),
+            'after reload: token surfaces reconstruct the input');
+    }
+    mod._mecari_analysis_free(r.analysis);
+  }
+
   /* 7. Static utilities. */
   {
     const p = allocUtf8('しぇいく');

@@ -69,7 +69,8 @@ class _HomePageState extends State<HomePage> {
 
   // The in-flight (or last completed) model load; loads are chained onto
   // it because the engine throws StateError on concurrent calls while an
-  // async load is in progress.
+  // async load is in progress. It is also the future State.dispose waits
+  // for before releasing the engine.
   Future<void>? _modelLoad;
 
   // Ruby rendering options (the web demo toolbar, see index.html).
@@ -103,12 +104,22 @@ class _HomePageState extends State<HomePage> {
     _debounce?.cancel();
     _controller.dispose();
     _analysis?.dispose();
-    try {
-      _mecari?.dispose();
-    } on StateError {
-      // A model load is still in flight (the engine rejects concurrent
-      // calls while it runs); the engine's finalizer releases the native
-      // memory once this instance becomes unreachable.
+    final engine = _mecari;
+    final modelLoad = _modelLoad;
+    if (engine != null && modelLoad != null) {
+      // A model load may still be in flight — the engine rejects concurrent
+      // calls while it runs, so it cannot be disposed here. Release it once
+      // the recorded load settled, on both the success and the failure
+      // path (this also covers loads still queued behind it); the engine
+      // finalizer is only the fallback, never the plan.
+      unawaited(
+        modelLoad.then(
+          (_) => engine.dispose(),
+          onError: (_) => engine.dispose(),
+        ),
+      );
+    } else {
+      engine?.dispose();
     }
     super.dispose();
   }
@@ -165,7 +176,16 @@ class _HomePageState extends State<HomePage> {
     Object? error;
     try {
       await _ensureModelLoaded(mecari, _model);
-      if (seq != _seq) return;
+      // Bailing out here means a newer rerun took over (it disposes the
+      // old analysis itself) or the page is gone (State.dispose released
+      // the current analysis); nothing may be analyzed afterwards.
+      if (seq != _seq || !mounted) return;
+      // The old analysis is released only now — after the model load
+      // completed and this rerun is still the current one — and right
+      // before the new analyze, so two long-text results never overlap.
+      // If the analyze below fails, the old result is already gone and
+      // only the error is shown.
+      old?.dispose();
       final text = _controller.text;
       if (text.trim().isNotEmpty) {
         next = mecari.analyze(text, model: _model);
@@ -173,11 +193,15 @@ class _HomePageState extends State<HomePage> {
     } catch (e) {
       error = e;
     }
-    old?.dispose();
     if (seq != _seq || !mounted) {
       next?.dispose();
       return;
     }
+    // A model-load failure jumps here before the dispose above, with the
+    // old analysis still alive; release it before the setState below drops
+    // the reference (dispose is idempotent, so the success path — which
+    // already disposed it — is unaffected).
+    old?.dispose();
     // Render the ruby flow while the new analysis is still alive.
     RubyFlow? flow;
     var plainText = '';
@@ -187,6 +211,9 @@ class _HomePageState extends State<HomePage> {
       plainText = rendered.$2;
     }
     setState(() {
+      // On failure (`next == null`) this clears the state that referenced
+      // the disposed old analysis and its flow, so toolbar callbacks can
+      // no longer align against it; only the error is shown.
       _analysis = next;
       _flow = flow;
       _plainText = plainText;
@@ -194,17 +221,30 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
-  /// Loads [model] from the bundled assets the first time it is selected.
+  /// Loads [model] from the bundled assets the first time it is selected
+  /// and unloads every other model, so only the selected model stays in
+  /// memory.
   ///
   /// The assets hold the uncompressed `<id>.bin` files (populated by
   /// `tool/fetch_models.sh`; xz decoding would dominate the load time), so
   /// the load is fast and `loadModelAsync` keeps it off the UI isolate.
   /// Loads are serialized: the engine throws `StateError` on any other
   /// call while an async load is in progress, so each load is chained onto
-  /// the previous one (whose failure must not block the next).
+  /// the previous one (whose failure must not block the next). The other
+  /// models are unloaded only after [model] itself loaded successfully, so
+  /// a failed switch keeps the previously working model usable (both are
+  /// briefly in memory during the switch).
   Future<void> _ensureModelLoaded(Mecari mecari, MecariModel model) {
     Future<void> load() async {
-      if (mecari.hasModel(model)) return;
+      // A queued load starting after the page is gone must not call
+      // setState nor touch the engine (State.dispose may have released it
+      // via the model-load chain).
+      if (!mounted) return;
+      if (mecari.hasModel(model)) {
+        // The target is already loaded; still enforce the invariant.
+        _unloadOtherModels(mecari, model);
+        return;
+      }
       setState(() => _loadingModel = model);
       try {
         final data = await rootBundle.load('assets/models/${model.id}.bin');
@@ -212,6 +252,10 @@ class _HomePageState extends State<HomePage> {
           model,
           data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
         );
+        // The new model is loaded; now drop the previous ones (the engine
+        // is still alive here: State.dispose's cleanup is queued behind
+        // this very load).
+        _unloadOtherModels(mecari, model);
       } finally {
         if (mounted) setState(() => _loadingModel = null);
       }
@@ -223,6 +267,15 @@ class _HomePageState extends State<HomePage> {
     );
     _modelLoad = pending;
     return pending;
+  }
+
+  /// Unloads every loaded model except [model] — the switch invariant that
+  /// keeps a single model (tens of MiB each) in memory.
+  void _unloadOtherModels(Mecari mecari, MecariModel model) {
+    for (final other in MecariModel.values) {
+      if (other == model) continue;
+      if (mecari.hasModel(other)) mecari.unloadModel(other);
+    }
   }
 
   /// Builds the render config from the toolbar state (upstream

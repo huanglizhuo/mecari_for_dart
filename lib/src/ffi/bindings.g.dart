@@ -96,6 +96,16 @@ external bool mecari_engine_has_model(
 @ffi.Native<ffi.Bool Function(ffi.Pointer<MecariEngine>)>()
 external bool mecari_engine_has_pron_aligner(ffi.Pointer<MecariEngine> engine);
 
+/// Unloads model_id; returns true if it was loaded. Must not run concurrently
+/// with other calls on the same engine. Existing analyses remain owned by the caller.
+@ffi.Native<
+  ffi.Bool Function(ffi.Pointer<MecariEngine>, ffi.Pointer<ffi.Char>)
+>()
+external bool mecari_engine_unload_model(
+  ffi.Pointer<MecariEngine> engine,
+  ffi.Pointer<ffi.Char> model_id,
+);
+
 /// text: UTF-8 bytes (not necessarily NUL-terminated).
 @ffi.Native<
   ffi.Int32 Function(

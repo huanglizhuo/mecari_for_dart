@@ -329,6 +329,64 @@ int main(int argc, char** argv) {
   mecari_analysis_free(analysis);
   analysis = NULL;
 
+  /* 6b. Single-model unload (T30). */
+  check(mecari_engine_unload_model(engine, "mecari_readings"),
+        "unload_model(mecari_readings) returns true");
+  check(!mecari_engine_has_model(engine, "mecari_readings"),
+        "has_model(mecari_readings) is false after unload");
+  check(!mecari_engine_unload_model(engine, "mecari_readings"),
+        "unload_model(mecari_readings) again returns false");
+  check(!mecari_engine_unload_model(engine, "no_such_model"),
+        "unload_model(unknown id) returns false");
+  check(!mecari_engine_unload_model(NULL, "mecari_readings"),
+        "unload_model(NULL engine) returns false");
+
+  code = mecari_engine_analyze(engine, "mecari_readings", kInput, input_len,
+                               &analysis, &err);
+  check(code != 0, "analyze after unload returns non-zero");
+  check(analysis == NULL, "analysis_out is NULL after unload failure");
+  check(err != NULL && strstr(err, "Model is not loaded") != NULL,
+        "analyze after unload error contains 'Model is not loaded'");
+  mecari_string_free(err);
+  err = NULL;
+
+  t0 = now_ms();
+  code = mecari_engine_load_model_file(
+      engine, "mecari_readings",
+      path_for(models_dir, "mecari_readings.bin.xz"), &err);
+  const double readings_reload_ms = now_ms() - t0;
+  if (code != 0) {
+    printf("reload_model_file(mecari_readings) failed: %s\n",
+           err != NULL ? err : "(null)");
+  }
+  check(code == 0, "reload_model_file(mecari_readings.bin.xz) succeeds");
+  mecari_string_free(err);
+  err = NULL;
+  printf("timing: reload mecari_readings.bin.xz (file API): %.1f ms\n",
+         readings_reload_ms);
+  check(mecari_engine_has_model(engine, "mecari_readings"),
+        "has_model(mecari_readings) is true after reload");
+
+  code = mecari_engine_analyze(engine, "mecari_readings", kInput, input_len,
+                               &analysis, &err);
+  check(code == 0 && analysis != NULL,
+        "analyze 東京へ行く after reload succeeds");
+  mecari_string_free(err);
+  err = NULL;
+  json = analysis != NULL ? mecari_analysis_to_json(analysis) : NULL;
+  if (json != NULL) {
+    check(strstr(json, "\"とうきょう\"") != NULL,
+          "after reload: contains とうきょう");
+    check(strstr(json, "\"pronunciation\":\"へ\"") != NULL,
+          "after reload: へ token pron is へ");
+    check(tokens_reconstruct_input(json, kInput),
+          "after reload: token surfaces reconstruct the input");
+  }
+  mecari_string_free(json);
+  json = NULL;
+  mecari_analysis_free(analysis);
+  analysis = NULL;
+
   /* 7. Static utilities. */
   char* katakana = mecari_to_katakana("しぇいく");
   check(katakana != NULL && strcmp(katakana, "シェイク") == 0,

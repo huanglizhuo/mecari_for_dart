@@ -1,0 +1,106 @@
+mecari_for_dart (T30): optional Analyze visualizations + single-model unload.
+
+Upstream MecariWebDemoEngine::Analyze always builds the lattice with
+debug=true and stores lattice_json / accent_lattice_json on every result.
+The C ABI never reads them, but they dominate analysis memory (a 10,000-char
+readingsPitch result costs ~120 MiB malloc-in-use; see
+docs/memory-research.md). Add an `include_visualizations` parameter
+(default true, so upstream callers keep their behavior) that gates the debug
+lattice and both viz JSON strings, and add UnloadModel so a single model can
+be dropped from the engine's models_ map.
+
+Applied to the staged upstream copy by native/scripts/stage.sh; the export
+carries the staged files, so this patch must NOT also live in
+native/patches/export/.
+
+--- a/mecari/web_demo/mecari_web_demo_core.h
++++ b/mecari/web_demo/mecari_web_demo_core.h
+@@ -170,11 +170,18 @@
+   bool HasModel(absl::string_view model_id) const;
+   bool HasPronAligner() const { return pron_aligner_ != nullptr; }
+ 
++  // Unloads the model loaded under `model_id`; returns true when a model was
++  // loaded and has been unloaded.
++  bool UnloadModel(absl::string_view model_id);
++
+   // Normalizes `raw_input`, analyzes it with `model_id`, and returns tokens,
+   // normalization `icu::Edits`, Mecari lattice JSON, and (when supported by the
+-  // model) pitch-accent trellis JSON.
++  // model) pitch-accent trellis JSON. When `include_visualizations` is false,
++  // the lattice is built without debug data and `lattice_json` /
++  // `accent_lattice_json` are left empty.
+   absl::StatusOr<WebDemoAnalysisResult> Analyze(
+-      absl::string_view model_id, absl::string_view raw_input) const;
++      absl::string_view model_id, absl::string_view raw_input,
++      bool include_visualizations = true) const;
+ 
+   // Aligns `surface` and `pronunciation` and detects trivial kana spans using
+   // the loaded `PronAlignerData`.
+--- a/mecari/web_demo/mecari_web_demo_core.cc
++++ b/mecari/web_demo/mecari_web_demo_core.cc
+@@ -629,10 +629,15 @@
+ 
+ bool MecariWebDemoEngine::HasModel(absl::string_view model_id) const {
+   return models_.contains(model_id);
++}
++
++bool MecariWebDemoEngine::UnloadModel(absl::string_view model_id) {
++  return models_.erase(model_id) > 0;
+ }
+ 
+ absl::StatusOr<WebDemoAnalysisResult> MecariWebDemoEngine::Analyze(
+-    absl::string_view model_id, absl::string_view raw_input) const {
++    absl::string_view model_id, absl::string_view raw_input,
++    bool include_visualizations) const {
+   const auto it = models_.find(model_id);
+   if (it == models_.end()) {
+     return absl::NotFoundError(absl::StrCat("Model is not loaded: ", model_id));
+@@ -667,7 +672,7 @@
+   ABSL_RETURN_IF_ERROR(std::visit(
+       absl::Overload{
+           [&](const LinearAnalyzer& analyzer) -> absl::Status {
+-            JapaneseLatticeMecari lattice(/*debug=*/true);
++            JapaneseLatticeMecari lattice(/*debug=*/include_visualizations);
+             ABSL_ASSIGN_OR_RETURN(
+                 std::vector<JapaneseNodeMecari*> best_path,
+                 analyzer.Analyze(lattice_input, &lattice, &diagnostics));
+@@ -683,16 +688,19 @@
+             result.tokens = std::move(extracted.tokens);
+             result.trailing_whitespace =
+                 std::move(extracted.trailing_whitespace);
+-            result.lattice_json =
+-                LatticeToVizJson(lattice, absl::MakeConstSpan(best_path));
+-            ABSL_ASSIGN_OR_RETURN(
+-                result.accent_lattice_json,
+-                AccentTrellisToVizJson(absl::MakeConstSpan(best_path),
+-                                       analyzer.accent_feature_extractor()));
++            if (include_visualizations) {
++              result.lattice_json =
++                  LatticeToVizJson(lattice, absl::MakeConstSpan(best_path));
++              ABSL_ASSIGN_OR_RETURN(
++                  result.accent_lattice_json,
++                  AccentTrellisToVizJson(absl::MakeConstSpan(best_path),
++                                         analyzer.accent_feature_extractor()));
++            }
+             return absl::OkStatus();
+           },
+           [&](const PronOnlyAnalyzer& analyzer) -> absl::Status {
+-            JapaneseLatticeMecariPronOnly lattice(/*debug=*/true);
++            JapaneseLatticeMecariPronOnly lattice(
++                /*debug=*/include_visualizations);
+             ABSL_ASSIGN_OR_RETURN(
+                 std::vector<JapaneseNodeMecariPronOnly*> best_path,
+                 analyzer.Analyze(lattice_input, &lattice, &diagnostics));
+@@ -706,8 +714,10 @@
+             result.tokens = std::move(extracted.tokens);
+             result.trailing_whitespace =
+                 std::move(extracted.trailing_whitespace);
+-            result.lattice_json =
+-                LatticeToVizJson(lattice, absl::MakeConstSpan(best_path));
++            if (include_visualizations) {
++              result.lattice_json =
++                  LatticeToVizJson(lattice, absl::MakeConstSpan(best_path));
++            }
+             return absl::OkStatus();
+           },
+       },

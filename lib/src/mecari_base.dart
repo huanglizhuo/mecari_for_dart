@@ -189,6 +189,35 @@ class Mecari {
     return _backend.hasModel(model.id);
   }
 
+  /// Unloads [model]; returns whether it was loaded.
+  ///
+  /// Unloading frees the model's memory (tens of MiB per model) while the
+  /// engine stays usable for the remaining models, so an app switching
+  /// between models can keep only the current one loaded. Unloading a
+  /// model that is not loaded returns `false` (a repeat unload is a no-op).
+  ///
+  /// Like loading, unloading must not run concurrently with other calls on
+  /// this engine; it throws [StateError] while an async model load is in
+  /// progress and after [dispose]. Analyses already produced by the model
+  /// are **not** freed by the unload (nor by [dispose] — the engine never
+  /// cascades to analyses): keep disposing each [MecariAnalysis] yourself,
+  /// always before disposing the engine.
+  bool unloadModel(MecariModel model) {
+    _ensureUsable();
+    return _backend.unloadModel(model.id);
+  }
+
+  /// Unloads a model by id; returns whether it was loaded.
+  ///
+  /// Equivalent to [unloadModel] when [MecariModel.id] equals [modelId];
+  /// also accepts ids beyond the known [MecariModel]s (the counterpart of
+  /// [loadModelById]). The same concurrency and ownership rules as
+  /// [unloadModel] apply.
+  bool unloadModelById(String modelId) {
+    _ensureUsable();
+    return _backend.unloadModel(modelId);
+  }
+
   /// Whether the pronunciation aligner is loaded in this engine.
   bool get hasPronAligner {
     _ensureUsable();
@@ -298,6 +327,10 @@ class Mecari {
   /// Releases the native engine. All methods of this instance throw
   /// [StateError] afterwards; [dispose] itself is idempotent, but throws
   /// [StateError] while an async model load is still in progress.
+  ///
+  /// This does **not** free [MecariAnalysis] handles (unload and dispose
+  /// never cascade to analyses). Dispose every analysis first, then the
+  /// engine; a finalizer only backstops the engine itself.
   void dispose() {
     if (_disposed) return;
     if (_loading) throw StateError('A model load is in progress');

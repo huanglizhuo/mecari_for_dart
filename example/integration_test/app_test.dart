@@ -82,4 +82,33 @@ void main() {
     expect(find.text('い'), findsOneWidget);
     expect(find.text('く'), findsOneWidget);
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  testWidgets('unmounting during a model load cleans up without errors', (
+    tester,
+  ) async {
+    app.main();
+    // Engine, aligner and the default readingsPitch model load and the
+    // initial sentence renders.
+    await pumpUntil(tester, find.byType(RubyFlowView));
+
+    // Switch to another 28 MiB model; a single frame is enough for the
+    // choice chip to run _selectModel and start the load (it suspends at
+    // the asset read), so the load is guaranteed to be in flight.
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Pronunciations + Pitch'));
+    await tester.pump();
+
+    // Remove the app from the widget tree while the model load is still
+    // running: the state disposes its analysis now and defers the engine
+    // release until the load settles.
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    // Wait for the original load (and the deferred cleanup) to finish.
+    // A setState-after-dispose, a StateError from the engine, or an
+    // unhandled Future error would fail the test (the loading indicator
+    // must not reappear either — the state is gone).
+    for (var i = 0; i < 50; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(tester.takeException(), isNull);
+  }, timeout: const Timeout(Duration(minutes: 10)));
 }

@@ -72,6 +72,7 @@ MECARI_WASM_EXPORTS = ",".join([
     "_mecari_engine_load_pron_aligner_file",
     "_mecari_engine_has_model",
     "_mecari_engine_has_pron_aligner",
+    "_mecari_engine_unload_model",
     "_mecari_engine_analyze",
     "_mecari_analysis_free",
     "_mecari_analysis_to_json",

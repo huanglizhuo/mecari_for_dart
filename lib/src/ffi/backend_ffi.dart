@@ -268,6 +268,15 @@ final class MecariBackendFfi implements MecariBackend, Finalizable {
   }
 
   @override
+  bool unloadModel(String modelId) {
+    final engine = _engine!;
+    return using((arena) {
+      final modelIdPtr = modelId.toNativeUtf8(allocator: arena).cast<Char>();
+      return bindings.mecari_engine_unload_model(engine, modelIdPtr);
+    });
+  }
+
+  @override
   bool get hasPronAligner => bindings.mecari_engine_has_pron_aligner(_engine!);
 
   @override
