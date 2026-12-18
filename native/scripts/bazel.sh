@@ -38,6 +38,15 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
 fi
 
 # Default --jobs (must not exceed 8) unless the caller already set one.
+# Our C ABI builds compile visualization generation out of the upstream core;
+# upstream web-demo builds that do not set this define retain their behavior.
+case "${1:-}" in
+  build|test|aquery)
+    set -- "$@" --define=mecari_web_demo_no_visualizations=true \
+      --copt=-DMECARI_EMBED_WASM_ICU_DATA=1
+    ;;
+esac
+
 have_jobs=0
 for arg in "$@"; do
   case "$arg" in

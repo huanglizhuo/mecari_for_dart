@@ -1,0 +1,69 @@
+T35: compile out web-demo visualization generation for mecari_for_dart.
+
+The C ABI always passes include_visualizations=false. Define
+MECARI_WEB_DEMO_NO_VISUALIZATIONS only for //mecari_for_dart builds so the
+viz-only includes and calls disappear from its linked closure. With the macro
+set, include_visualizations=true is ignored. The default upstream web demo
+configuration remains unchanged.
+
+Applied after mecari_web_demo_optional_visualizations.patch by stage.sh.
+--- a/mecari/web_demo/BUILD
++++ b/mecari/web_demo/BUILD
+@@ -43,6 +43,12 @@
+     name = "mecari_web_demo_core",
+     srcs = ["mecari_web_demo_core.cc"],
+     hdrs = ["mecari_web_demo_core.h"],
++    copts = select({
++        "//mecari_for_dart:no_visualizations": [
++            "-DMECARI_WEB_DEMO_NO_VISUALIZATIONS=1",
++        ],
++        "//conditions:default": [],
++    }),
+     deps = [
+         "//mecari:analyzer_diagnostics",
+         "//mecari:input_normalization",
+--- a/mecari/web_demo/mecari_web_demo_core.cc
++++ b/mecari/web_demo/mecari_web_demo_core.cc
+@@ -54,9 +54,13 @@
+ #include "mecari/japanese_node_mecari.h"
+ #include "mecari/japanese_node_mecari_pron_only.h"
+ #include "mecari/japanese_util.h"
++#ifndef MECARI_WEB_DEMO_NO_VISUALIZATIONS
+ #include "mecari/lattice_viz.h"
++#endif
+ #include "mecari/output_annotation/non_trivial_spans.h"
++#ifndef MECARI_WEB_DEMO_NO_VISUALIZATIONS
+ #include "mecari/pitch_accent/accent_trellis_viz.h"
++#endif
+ #include "mecari/pitch_accent/japanese_accent_feature_extractor.lite.fbs.h"
+ #include "mecari/pitch_accent/japanese_accent_label.h"
+ #include "mecari/pron_converter/pron_aligner_data.h"
+@@ -776,6 +780,7 @@
+             result.tokens = std::move(extracted.tokens);
+             result.trailing_whitespace =
+                 std::move(extracted.trailing_whitespace);
++#ifndef MECARI_WEB_DEMO_NO_VISUALIZATIONS
+             if (include_visualizations) {
+               result.lattice_json =
+                   LatticeToVizJson(lattice, absl::MakeConstSpan(best_path));
+@@ -784,6 +789,7 @@
+                   AccentTrellisToVizJson(absl::MakeConstSpan(best_path),
+                                          analyzer.accent_feature_extractor()));
+             }
++#endif
+             return absl::OkStatus();
+           },
+           [&](const PronOnlyAnalyzer& analyzer) -> absl::Status {
+@@ -802,10 +808,12 @@
+             result.tokens = std::move(extracted.tokens);
+             result.trailing_whitespace =
+                 std::move(extracted.trailing_whitespace);
++#ifndef MECARI_WEB_DEMO_NO_VISUALIZATIONS
+             if (include_visualizations) {
+               result.lattice_json =
+                   LatticeToVizJson(lattice, absl::MakeConstSpan(best_path));
+             }
++#endif
+             return absl::OkStatus();
+           },
+       },

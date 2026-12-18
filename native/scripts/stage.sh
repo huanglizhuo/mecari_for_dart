@@ -29,6 +29,7 @@ rsync -a --delete --exclude .git --exclude 'bazel-*' "$SRC/" "$STAGE/"
 UPSTREAM_PATCHES=(
   "$ROOT/native/patches/mecari_web_demo_optional_visualizations.patch"
   "$ROOT/native/patches/mecari_web_demo_load_model_file.patch"
+  "$ROOT/native/patches/mecari_web_demo_no_visualizations.patch"
 )
 for upstream_patch in "${UPSTREAM_PATCHES[@]}"; do
   if [ ! -f "$upstream_patch" ]; then
@@ -63,10 +64,11 @@ for dir in include src test; do
   fi
 done
 
-# 4. Replace the gloop patch referenced by upstream MODULE.bazel with our
-#    portable version (same file name, so MODULE.bazel needs no change).
+# 4. Replace dependency patches referenced by upstream MODULE.bazel with our
+#    configured versions (same file names, so MODULE.bazel needs no change).
 mkdir -p "$STAGE/ci"
 cp "$ROOT/native/patches/gloop_portable.patch" "$STAGE/ci/gloop_emscripten.patch"
+cp "$ROOT/native/patches/icu_no_runfiles.patch" "$STAGE/ci/icu_asan_odr.patch"
 
 # 5. Pin Bazel version for bazelisk.
 printf '9.x\n' > "$STAGE/.bazelversion"

@@ -8,6 +8,11 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(default_visibility = ["//visibility:public"])
 
+config_setting(
+    name = "no_visualizations",
+    values = {"define": "mecari_web_demo_no_visualizations=true"},
+)
+
 # google/mecari submodule commit (tag models-20261212).
 UPSTREAM_REVISION = "994d38eee2924335db26acabe0be9809ee539ede"
 

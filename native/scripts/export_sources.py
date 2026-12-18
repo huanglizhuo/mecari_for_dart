@@ -42,6 +42,8 @@ import sys
 
 TARGET = "//mecari_for_dart:mecari_c_api"
 QUERY = 'mnemonic("CppCompile", deps(//mecari_for_dart:mecari_c_api))'
+NO_VISUALIZATIONS = "--define=mecari_web_demo_no_visualizations=true"
+EMBEDDED_ICU = "--copt=-DMECARI_EMBED_WASM_ICU_DATA=1"
 
 SOURCE_EXTENSIONS = (".cc", ".cpp", ".cxx", ".c")
 
@@ -271,12 +273,13 @@ def main():
 
     # 1. Make sure all generated inputs exist.
     sys.stdout.write("[export] bazel build %s\n" % TARGET)
-    run(["bazel", "build", "--config=opt", TARGET], cwd=ws)
+    run(["bazel", "build", "--config=opt", NO_VISUALIZATIONS, EMBEDDED_ICU,
+         TARGET], cwd=ws)
 
     # 2. Query the compile actions.
     sys.stdout.write("[export] bazel aquery %s\n" % QUERY)
-    text = run(["bazel", "aquery", "--config=opt", QUERY,
-                "--output=jsonproto"], cwd=ws)
+    text = run(["bazel", "aquery", "--config=opt", NO_VISUALIZATIONS,
+                EMBEDDED_ICU, QUERY, "--output=jsonproto"], cwd=ws)
     aq = Aquery(json.loads(text))
 
     tgt_cfgs = aq.target_config()
@@ -382,7 +385,8 @@ def main():
                          % len(missing))
         for p in missing:
             sys.stdout.write("[export]   %s\n" % p)
-        run(["bazel", "build", "--config=opt"] + labels, cwd=ws)
+        run(["bazel", "build", "--config=opt", NO_VISUALIZATIONS, EMBEDDED_ICU]
+            + labels, cwd=ws)
 
     def ext(p):
         return os.path.splitext(p)[1]
