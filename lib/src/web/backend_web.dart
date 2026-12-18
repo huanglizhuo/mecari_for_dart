@@ -92,6 +92,9 @@ extension type _WasmModule._(JSObject _) implements JSObject {
 
   // C ABI (native/include/mecari_c_api.h).
 
+  @JS('_mecari_init')
+  external void init();
+
   /// The upstream revision; static string, never freed.
   @JS('_mecari_upstream_revision')
   external int upstreamRevision();
@@ -160,6 +163,16 @@ extension type _WasmModule._(JSObject _) implements JSObject {
     int errorOut,
   );
 
+  @JS('_mecari_analysis_align_all')
+  external int analysisAlignAll(
+    int engine,
+    int analysis,
+    int mode,
+    int flags,
+    int jsonOut,
+    int errorOut,
+  );
+
   @JS('_mecari_engine_align')
   external int engineAlign(
     int engine,
@@ -208,7 +221,9 @@ Future<MecariBackend> createMecariBackend({String? moduleUrl}) async {
   final module = await namespace.createMecariModule
       .invoke(null, moduleArg)
       .toDart;
-  return MecariBackendWeb._(_WasmModule._(module));
+  final wasm = _WasmModule._(module);
+  wasm.init();
+  return MecariBackendWeb._(wasm);
 }
 
 /// A (wasm module, wasm32 pointer) pair used as a `Finalizer` token. The
@@ -467,6 +482,15 @@ final class MecariBackendWeb implements MecariBackend {
   }
 
   @override
+  Future<BackendDecodedAnalysis> analyzeAsync(String modelId, String text) {
+    final result = analyze(modelId, text);
+    return Future<BackendDecodedAnalysis>.value((
+      handle: result.handle,
+      data: decodeBackendAnalysis(text, result.json),
+    ));
+  }
+
+  @override
   String alignToken(
     Object analysisHandle,
     int tokenIndex,
@@ -500,6 +524,43 @@ final class MecariBackendWeb implements MecariBackend {
       _free(jsonSlot);
       _free(pronPtr);
     }
+  }
+
+  @override
+  String alignAll(Object analysisHandle, int mode, int flags) {
+    final engine = _engine!;
+    final handle = analysisHandle as _AnalysisHandle;
+    int? jsonSlot, errSlot;
+    try {
+      jsonSlot = _allocSlot();
+      errSlot = _allocSlot();
+      _check(
+        _module.analysisAlignAll(
+          engine,
+          handle._ptr,
+          mode,
+          flags,
+          jsonSlot,
+          errSlot,
+        ),
+        errSlot,
+      );
+      return _takeString(_readPtr(jsonSlot));
+    } finally {
+      _free(errSlot);
+      _free(jsonSlot);
+    }
+  }
+
+  @override
+  Future<List<List<AlignedSpan>?>> alignAllAsync(
+    Object analysisHandle,
+    int mode,
+    int flags,
+  ) {
+    return Future<List<List<AlignedSpan>?>>.value(
+      decodeBackendAlignAll(alignAll(analysisHandle, mode, flags)),
+    );
   }
 
   @override

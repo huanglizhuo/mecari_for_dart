@@ -9,8 +9,9 @@
 /// print(analysis.tokens.first.pronunciation); // とうきょう
 /// ```
 ///
-/// Calls are synchronous; see [Mecari] for threading guidance. Native
-/// errors are thrown as [MecariException].
+/// Async variants move analysis and loading to background isolates on native
+/// platforms; see [Mecari] for threading guidance. Native errors are thrown
+/// as [MecariException].
 library;
 
 export 'src/mecari_base.dart' show Mecari, MecariAnalysis;

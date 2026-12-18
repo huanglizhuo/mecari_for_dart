@@ -4,10 +4,77 @@ import 'package:mecari_for_dart/mecari_for_dart.dart';
 import 'package:test/test.dart';
 
 import 'helpers/models_source.dart';
+import 'helpers/token_positions.dart';
 
 /// Shared engine with all models and the pron aligner loaded; created even
 /// without models so that the model-independent tests can run.
 late final Mecari mecari;
+
+void _expectSpansEqual(List<AlignedSpan> actual, List<AlignedSpan> expected) {
+  expect(actual.length, expected.length);
+  for (var i = 0; i < actual.length; i++) {
+    final a = actual[i];
+    final e = expected[i];
+    expect(a.text, e.text, reason: 'span $i text');
+    expect(a.pronunciation, e.pronunciation, reason: 'span $i pronunciation');
+    expect(a.isTrivial, e.isTrivial, reason: 'span $i isTrivial');
+    expect(
+      a.isForeignScript,
+      e.isForeignScript,
+      reason: 'span $i isForeignScript',
+    );
+  }
+}
+
+void _expectAlignAllEqual(
+  List<List<AlignedSpan>?> actual,
+  List<List<AlignedSpan>?> expected,
+) {
+  expect(actual.length, expected.length);
+  for (var i = 0; i < actual.length; i++) {
+    expect(actual[i] == null, expected[i] == null, reason: 'token $i null');
+    if (actual[i] != null && expected[i] != null) {
+      _expectSpansEqual(actual[i]!, expected[i]!);
+    }
+  }
+}
+
+void _expectAnalysisEqual(MecariAnalysis actual, MecariAnalysis expected) {
+  expect(actual.text, expected.text);
+  expect(actual.normalizedText, expected.normalizedText);
+  expect(actual.hasNormalizationChanges, expected.hasNormalizationChanges);
+  expect(actual.hasPitchAccent, expected.hasPitchAccent);
+  expect(actual.trailingWhitespace, expected.trailingWhitespace);
+  expect(actual.tokens.length, expected.tokens.length);
+  for (var i = 0; i < actual.tokens.length; i++) {
+    final a = actual.tokens[i];
+    final e = expected.tokens[i];
+    expect(a.leadingWhitespace, e.leadingWhitespace, reason: 'token $i');
+    expect(a.surface, e.surface, reason: 'token $i');
+    expect(a.normalizedSurface, e.normalizedSurface, reason: 'token $i');
+    expect(a.origByteBegin, e.origByteBegin, reason: 'token $i');
+    expect(a.origByteEnd, e.origByteEnd, reason: 'token $i');
+    expect(a.normByteBegin, e.normByteBegin, reason: 'token $i');
+    expect(a.normByteEnd, e.normByteEnd, reason: 'token $i');
+    expect(a.isSemiotic, e.isSemiotic, reason: 'token $i');
+    expect(a.start, e.start, reason: 'token $i start');
+    expect(a.end, e.end, reason: 'token $i end');
+    expect(a.pronParts.length, e.pronParts.length, reason: 'token $i');
+    for (var j = 0; j < a.pronParts.length; j++) {
+      final ap = a.pronParts[j];
+      final ep = e.pronParts[j];
+      expect(ap.pronunciation, ep.pronunciation, reason: 'token $i part $j');
+      expect(ap.hasAccent, ep.hasAccent, reason: 'token $i part $j');
+      expect(ap.phraseStart, ep.phraseStart, reason: 'token $i part $j');
+      expect(ap.accentType, ep.accentType, reason: 'token $i part $j');
+      expect(
+        ap.isForeignScript,
+        ep.isForeignScript,
+        reason: 'token $i part $j',
+      );
+    }
+  }
+}
 
 void main() {
   setUpAll(() async {
@@ -82,6 +149,26 @@ void main() {
         ),
       );
     });
+
+    test(
+      'analyzeAsync without a loaded model throws MecariException',
+      () async {
+        final fresh = await Mecari.create(moduleUrl: moduleUrl);
+        addTearDown(fresh.dispose);
+        await expectLater(
+          fresh.analyzeAsync('東京', model: MecariModel.readings),
+          throwsA(
+            isA<MecariException>()
+                .having((e) => e.code, 'code', greaterThan(0))
+                .having(
+                  (e) => e.message,
+                  'message',
+                  contains('Model is not loaded'),
+                ),
+          ),
+        );
+      },
+    );
 
     test('calls on a disposed Mecari throw StateError', () async {
       final fresh = await Mecari.create(moduleUrl: moduleUrl);
@@ -232,6 +319,149 @@ void main() {
     }, skip: modelsSkip);
   });
 
+  group('async analysis and batch alignment', () {
+    test('analyzeAsync matches analyze field by field', () async {
+      for (final text in ['東京へ行く', '２０人😀\nﾊﾝｶｸ 東京\r\n']) {
+        final synchronous = mecari.analyze(text, model: MecariModel.readings);
+        final asynchronous = await mecari.analyzeAsync(
+          text,
+          model: MecariModel.readings,
+        );
+        try {
+          _expectAnalysisEqual(asynchronous, synchronous);
+          expectTokenPositions(asynchronous);
+        } finally {
+          asynchronous.dispose();
+          synchronous.dispose();
+        }
+      }
+      final golden = await mecari.analyzeAsync(
+        '東京へ行く',
+        model: MecariModel.readings,
+      );
+      try {
+        expect(golden.tokens.first.pronunciation, 'とうきょう');
+        expect(
+          golden.tokens.firstWhere((t) => t.surface == 'へ').pronunciation,
+          'へ',
+        );
+      } finally {
+        golden.dispose();
+      }
+    }, skip: modelsSkip);
+
+    test('three concurrent analyzeAsync calls all match analyze', () async {
+      const texts = ['東京へ行く', '新しいiPhoneを使う', '３月１日😀\n祝日'];
+      final analyses = await Future.wait([
+        for (final text in texts)
+          mecari.analyzeAsync(text, model: MecariModel.readings),
+      ]);
+      try {
+        for (var i = 0; i < analyses.length; i++) {
+          final synchronous = mecari.analyze(
+            texts[i],
+            model: MecariModel.readings,
+          );
+          try {
+            _expectAnalysisEqual(analyses[i], synchronous);
+          } finally {
+            synchronous.dispose();
+          }
+        }
+      } finally {
+        for (final analysis in analyses) {
+          analysis.dispose();
+        }
+      }
+    }, skip: modelsSkip);
+
+    test(
+      'mutations during analyzeAsync throw; dispose works afterwards',
+      () async {
+        final fresh = await Mecari.create(moduleUrl: moduleUrl);
+        addTearDown(fresh.dispose);
+        fresh.loadModel(
+          MecariModel.readings,
+          await modelBytes(MecariModel.readings.fileName),
+        );
+        final pending = fresh.analyzeAsync(
+          List.filled(100, '東京へ行く').join(),
+          model: MecariModel.readings,
+        );
+        final inProgress = throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'An async analysis is in progress',
+          ),
+        );
+        expect(() => fresh.dispose(), inProgress);
+        expect(() => fresh.unloadModel(MecariModel.readings), inProgress);
+        expect(
+          () => fresh.loadModel(MecariModel.readings, Uint8List(0)),
+          inProgress,
+        );
+        expect(() => fresh.loadPronAligner(Uint8List(0)), inProgress);
+        expect(fresh.hasModel(MecariModel.readings), isTrue);
+        expect(fresh.toKatakana('しぇいく'), 'シェイク');
+        final analysis = await pending;
+        analysis.dispose();
+        fresh.dispose();
+      },
+      skip: modelsSkip,
+    );
+
+    test('alignAllTokens matches alignToken and its async version', () async {
+      final analysis = mecari.analyze(
+        '東京へ行く。\n２０人😀',
+        model: MecariModel.readings,
+      );
+      try {
+        final synchronous = mecari.alignAllTokens(analysis);
+        final asynchronous = await mecari.alignAllTokensAsync(analysis);
+        _expectAlignAllEqual(asynchronous, synchronous);
+        expect(synchronous.length, analysis.tokens.length);
+        expect(synchronous.whereType<List<AlignedSpan>>(), isNotEmpty);
+        for (var i = 0; i < synchronous.length; i++) {
+          final spans = synchronous[i];
+          if (spans != null) {
+            _expectSpansEqual(spans, mecari.alignToken(analysis, i));
+          }
+        }
+      } finally {
+        analysis.dispose();
+      }
+    }, skip: modelsSkip);
+
+    test('batch alignment rejects a disposed analysis', () async {
+      final analysis = mecari.analyze('東京', model: MecariModel.readings);
+      analysis.dispose();
+      expect(() => mecari.alignAllTokens(analysis), throwsStateError);
+      await expectLater(mecari.alignAllTokensAsync(analysis), throwsStateError);
+    }, skip: modelsSkip);
+
+    test('analysis cannot be disposed during async batch alignment', () async {
+      final analysis = mecari.analyze(
+        List.filled(20, '東京へ行く。').join(),
+        model: MecariModel.readings,
+      );
+      final pending = mecari.alignAllTokensAsync(analysis);
+      expect(
+        () => analysis.dispose(),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'An async alignment is in progress',
+          ),
+        ),
+      );
+      final spans = await pending;
+      expect(spans.length, analysis.tokens.length);
+      analysis.dispose();
+    }, skip: modelsSkip);
+  });
+
   group('async loading', () {
     test('loadModelAsync matches the synchronous loadModel', () async {
       final fresh = await Mecari.create(moduleUrl: moduleUrl);
@@ -295,6 +525,10 @@ void main() {
           throwsStateError,
         );
         expect(() => fresh.toKatakana('しぇいく'), throwsStateError);
+        final asyncAnalysisExpectation = expectLater(
+          fresh.analyzeAsync('東京', model: MecariModel.readings),
+          throwsStateError,
+        );
         expect(() => fresh.dispose(), throwsStateError);
         expect(
           () => fresh.loadModel(MecariModel.readings, Uint8List(0)),
@@ -304,6 +538,7 @@ void main() {
           fresh.loadModelAsync(MecariModel.prons, Uint8List(0)),
           throwsStateError,
         );
+        await asyncAnalysisExpectation;
         await loading;
         // After the load completes the engine works normally again.
         final a = fresh.analyze('東京へ', model: MecariModel.readings);

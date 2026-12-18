@@ -19,14 +19,29 @@ import 'bindings.g.dart' as bindings;
 
 export '../backend_stub.dart' show MecariBackend;
 
-/// Creates the native backend: allocates a new engine.
+Future<void>? _icuInitialization;
+
+Future<void> _initializeIcu() =>
+    _icuInitialization ??= _initializeIcuInBackground();
+
+Future<void> _initializeIcuInBackground() async {
+  try {
+    await Isolate.run(() => bindings.mecari_init());
+  } catch (_) {
+    bindings.mecari_init();
+  }
+}
+
+/// Creates the native backend: initializes process-wide ICU data and
+/// allocates a new engine.
 ///
 /// [moduleUrl] has no meaning on native platforms.
-Future<MecariBackend> createMecariBackend({String? moduleUrl}) {
+Future<MecariBackend> createMecariBackend({String? moduleUrl}) async {
   if (moduleUrl != null) {
     throw ArgumentError.value(moduleUrl, 'moduleUrl', 'web-only parameter');
   }
-  return Future<MecariBackend>.value(MecariBackendFfi());
+  await _initializeIcu();
+  return MecariBackendFfi();
 }
 
 /// Frees an error message reported through `error_out` (if any) and throws
@@ -125,6 +140,75 @@ void _loadModelFileInBackground(int engineAddr, String modelId, String path) {
       ),
       errorOut,
     );
+  });
+}
+
+({int handle, BackendAnalysisData data}) _analyzeInBackground(
+  int engineAddr,
+  String modelId,
+  String text,
+) {
+  final engine = Pointer<bindings.MecariEngine>.fromAddress(engineAddr);
+  final units = utf8.encode(text);
+  Pointer<bindings.MecariAnalysis>? analysis;
+  try {
+    return using((arena) {
+      final modelIdPtr = modelId.toNativeUtf8(allocator: arena).cast<Char>();
+      final textPtr = arena<Uint8>(units.length);
+      if (units.isNotEmpty) {
+        textPtr.asTypedList(units.length).setAll(0, units);
+      }
+      final analysisOut = arena<Pointer<bindings.MecariAnalysis>>();
+      final errorOut = arena<Pointer<Char>>();
+      _check(
+        bindings.mecari_engine_analyze(
+          engine,
+          modelIdPtr,
+          textPtr.cast<Char>(),
+          units.length,
+          analysisOut,
+          errorOut,
+        ),
+        errorOut,
+      );
+      analysis = analysisOut.value;
+      final json = _takeString(bindings.mecari_analysis_to_json(analysis!));
+      return (
+        handle: analysis!.address,
+        data: decodeBackendAnalysis(text, json),
+      );
+    });
+  } catch (_) {
+    if (analysis != null) {
+      bindings.mecari_analysis_free(analysis!);
+    }
+    rethrow;
+  }
+}
+
+List<List<AlignedSpan>?> _alignAll(
+  int engineAddr,
+  int analysisAddr,
+  int mode,
+  int flags,
+) {
+  final engine = Pointer<bindings.MecariEngine>.fromAddress(engineAddr);
+  final analysis = Pointer<bindings.MecariAnalysis>.fromAddress(analysisAddr);
+  return using((arena) {
+    final jsonOut = arena<Pointer<Char>>();
+    final errorOut = arena<Pointer<Char>>();
+    _check(
+      bindings.mecari_analysis_align_all(
+        engine,
+        analysis,
+        mode,
+        flags,
+        jsonOut,
+        errorOut,
+      ),
+      errorOut,
+    );
+    return decodeBackendAlignAll(_takeString(jsonOut.value));
   });
 }
 
@@ -309,6 +393,21 @@ final class MecariBackendFfi implements MecariBackend, Finalizable {
   }
 
   @override
+  Future<BackendDecodedAnalysis> analyzeAsync(
+    String modelId,
+    String text,
+  ) async {
+    final engineAddr = _engine!.address;
+    final result = await Isolate.run(
+      () => _analyzeInBackground(engineAddr, modelId, text),
+    );
+    final handle = _AnalysisHandle(
+      Pointer<bindings.MecariAnalysis>.fromAddress(result.handle),
+    );
+    return (handle: handle, data: result.data);
+  }
+
+  @override
   String alignToken(
     Object analysisHandle,
     int tokenIndex,
@@ -337,6 +436,39 @@ final class MecariBackendFfi implements MecariBackend, Finalizable {
       );
       return _takeString(jsonOut.value);
     });
+  }
+
+  @override
+  String alignAll(Object analysisHandle, int mode, int flags) {
+    final engine = _engine!;
+    final handle = analysisHandle as _AnalysisHandle;
+    return using((arena) {
+      final jsonOut = arena<Pointer<Char>>();
+      final errorOut = arena<Pointer<Char>>();
+      _check(
+        bindings.mecari_analysis_align_all(
+          engine,
+          handle._ptr,
+          mode,
+          flags,
+          jsonOut,
+          errorOut,
+        ),
+        errorOut,
+      );
+      return _takeString(jsonOut.value);
+    });
+  }
+
+  @override
+  Future<List<List<AlignedSpan>?>> alignAllAsync(
+    Object analysisHandle,
+    int mode,
+    int flags,
+  ) {
+    final engineAddr = _engine!.address;
+    final analysisAddr = (analysisHandle as _AnalysisHandle)._ptr.address;
+    return Isolate.run(() => _alignAll(engineAddr, analysisAddr, mode, flags));
   }
 
   @override

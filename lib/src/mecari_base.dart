@@ -59,27 +59,29 @@ List<AlignedSpan> _spansFromJson(String json) => [
 ///
 /// ## Threading
 ///
-/// Calls into the native library are synchronous. Analyzing short texts on
-/// the main isolate is fine; for heavier work run the whole pipeline —
-/// `create`, `loadModelFile`, [analyze] — inside a background isolate such
-/// as `Isolate.run`. Instances (and [MecariAnalysis] handles) hold native
-/// pointers and cannot be passed across isolates.
+/// Synchronous calls into the native library run on the calling isolate. In
+/// Flutter, prefer [analyzeAsync] and [alignAllTokensAsync] for analysis and
+/// batch alignment, and [loadModelAsync] or [loadModelFileAsync] for loading;
+/// these run native work in a background isolate. On the single-threaded web
+/// they run synchronously and return already-complete futures.
 ///
-/// Model loading is the exception: [loadModelAsync] and
-/// [loadModelFileAsync] move the load into a background isolate for you
-/// (except on the web, which is single-threaded). Prefer them when calling
-/// from a UI isolate (Flutter) — loading a compressed (`.bin.xz`) model
-/// takes hundreds of milliseconds and would otherwise drop frames.
+/// While an async model load is in progress, every other call throws
+/// [StateError]. During [analyzeAsync] or [alignAllTokensAsync], read-only
+/// calls and more async analyses are allowed, but model/aligner loading,
+/// model unloading, and [dispose] throw
+/// `StateError('An async analysis is in progress')`. Calls are not queued.
 ///
-/// Errors from the native engine are thrown as [MecariException]; using
-/// this instance after [dispose] throws [StateError], and calling it while
-/// an async model load is still in progress throws [StateError] too.
+/// Instances (and [MecariAnalysis] handles) hold native pointers and cannot
+/// be passed across isolates by application code. Errors from the native
+/// engine are thrown as [MecariException]; using this instance after
+/// [dispose] throws [StateError].
 class Mecari {
   Mecari._(this._backend);
 
   final MecariBackend _backend;
   bool _disposed = false;
   bool _loading = false;
+  int _pendingAnalyses = 0;
 
   /// Creates a Mecari engine.
   ///
@@ -95,6 +97,13 @@ class Mecari {
     if (_loading) throw StateError('A model load is in progress');
   }
 
+  void _ensureCanMutate() {
+    _ensureUsable();
+    if (_pendingAnalyses > 0) {
+      throw StateError('An async analysis is in progress');
+    }
+  }
+
   /// Loads [model] from `.bin` or `.bin.xz` [bytes] (auto-detected).
   ///
   /// The bytes are copied; loading must not run concurrently with other
@@ -102,7 +111,7 @@ class Mecari {
   /// prefer [loadModelAsync], which keeps the load off the current
   /// isolate.
   void loadModel(MecariModel model, Uint8List bytes) {
-    _ensureUsable();
+    _ensureCanMutate();
     _backend.loadModel(model.id, bytes);
   }
 
@@ -111,7 +120,7 @@ class Mecari {
   /// Equivalent to [loadModel] when [MecariModel.id] equals [modelId]; also
   /// accepts ids beyond the known [MecariModel]s.
   void loadModelById(String modelId, Uint8List bytes) {
-    _ensureUsable();
+    _ensureCanMutate();
     _backend.loadModel(modelId, bytes);
   }
 
@@ -122,7 +131,7 @@ class Mecari {
   /// prefer [loadModelFileAsync], which keeps the load off the current
   /// isolate.
   void loadModelFile(MecariModel model, String path) {
-    _ensureUsable();
+    _ensureCanMutate();
     _backend.loadModelFile(model.id, path);
   }
 
@@ -138,7 +147,7 @@ class Mecari {
   /// While the load is in progress, any other call on this engine —
   /// including [analyze] and [dispose] — throws [StateError].
   Future<void> loadModelAsync(MecariModel model, Uint8List bytes) async {
-    _ensureUsable();
+    _ensureCanMutate();
     _loading = true;
     try {
       await _backend.loadModelAsync(model.id, bytes);
@@ -157,7 +166,7 @@ class Mecari {
   /// While the load is in progress, any other call on this engine —
   /// including [analyze] and [dispose] — throws [StateError].
   Future<void> loadModelFileAsync(MecariModel model, String path) async {
-    _ensureUsable();
+    _ensureCanMutate();
     _loading = true;
     try {
       await _backend.loadModelFileAsync(model.id, path);
@@ -167,19 +176,19 @@ class Mecari {
   }
 
   /// Loads the pronunciation aligner from `mecari_pron_aligner.bin`
-  /// [bytes]; required for [alignToken] and [align].
+  /// [bytes]; required for [alignToken], [alignAllTokens], and [align].
   void loadPronAligner(Uint8List bytes) {
-    _ensureUsable();
+    _ensureCanMutate();
     _backend.loadPronAligner(bytes);
   }
 
   /// Loads the pronunciation aligner from the file at [path]; required for
-  /// [alignToken] and [align].
+  /// [alignToken], [alignAllTokens], and [align].
   ///
   /// Native platforms only; the web implementation throws
   /// [UnsupportedError].
   void loadPronAlignerFile(String path) {
-    _ensureUsable();
+    _ensureCanMutate();
     _backend.loadPronAlignerFile(path);
   }
 
@@ -198,12 +207,13 @@ class Mecari {
   ///
   /// Like loading, unloading must not run concurrently with other calls on
   /// this engine; it throws [StateError] while an async model load is in
-  /// progress and after [dispose]. Analyses already produced by the model
+  /// progress, while an async analysis or batch alignment is in progress,
+  /// and after [dispose]. Analyses already produced by the model
   /// are **not** freed by the unload (nor by [dispose] — the engine never
   /// cascades to analyses): keep disposing each [MecariAnalysis] yourself,
   /// always before disposing the engine.
   bool unloadModel(MecariModel model) {
-    _ensureUsable();
+    _ensureCanMutate();
     return _backend.unloadModel(model.id);
   }
 
@@ -214,7 +224,7 @@ class Mecari {
   /// [loadModelById]). The same concurrency and ownership rules as
   /// [unloadModel] apply.
   bool unloadModelById(String modelId) {
-    _ensureUsable();
+    _ensureCanMutate();
     return _backend.unloadModel(modelId);
   }
 
@@ -235,8 +245,36 @@ class Mecari {
       backend: _backend,
       text: text,
       handle: result.handle,
-      json: jsonDecode(result.json) as Map<String, Object?>,
+      data: decodeBackendAnalysis(text, result.json),
     );
+  }
+
+  /// Like [analyze], but the native analysis and result decoding run in a
+  /// background isolate (native); on the web it runs synchronously and the
+  /// future is already complete.
+  ///
+  /// Multiple asynchronous analyses may run concurrently with each other and
+  /// with read-only calls. Model loading, model unloading, aligner loading,
+  /// and [dispose] throw `StateError('An async analysis is in progress')`
+  /// until every asynchronous analysis and batch alignment has completed.
+  /// This method throws `StateError` while an async model load is in progress.
+  Future<MecariAnalysis> analyzeAsync(
+    String text, {
+    required MecariModel model,
+  }) async {
+    _ensureUsable();
+    _pendingAnalyses++;
+    try {
+      final result = await _backend.analyzeAsync(model.id, text);
+      return MecariAnalysis._(
+        backend: _backend,
+        text: text,
+        handle: result.handle,
+        data: result.data,
+      );
+    } finally {
+      _pendingAnalyses--;
+    }
   }
 
   /// Aligns the pronunciation of token [tokenIndex] of [analysis] with its
@@ -261,6 +299,50 @@ class Mecari {
       _flagsOf(options),
     );
     return _spansFromJson(json);
+  }
+
+  /// Aligns every token of [analysis] with its own pronunciation; entry i is
+  /// null when token i has no pron parts, contains a special pronunciation,
+  /// or cannot be aligned. Requires the pronunciation aligner.
+  List<List<AlignedSpan>?> alignAllTokens(
+    MecariAnalysis analysis, {
+    PronCompareOptions options = const PronCompareOptions(),
+  }) {
+    _ensureUsable();
+    analysis._ensureNotDisposed();
+    return decodeBackendAlignAll(
+      _backend.alignAll(
+        analysis._handle,
+        _modeOf(options.mode),
+        _flagsOf(options),
+      ),
+    );
+  }
+
+  /// Like [alignAllTokens], but native alignment and result decoding run in
+  /// a background isolate; on the web it runs synchronously and the future is
+  /// already complete.
+  ///
+  /// This counts as an asynchronous analysis for the concurrency rules of
+  /// [analyzeAsync]. Throws [StateError] if [analysis] is disposed.
+  Future<List<List<AlignedSpan>?>> alignAllTokensAsync(
+    MecariAnalysis analysis, {
+    PronCompareOptions options = const PronCompareOptions(),
+  }) async {
+    _ensureUsable();
+    analysis._ensureNotDisposed();
+    _pendingAnalyses++;
+    analysis._pendingAligns++;
+    try {
+      return await _backend.alignAllAsync(
+        analysis._handle,
+        _modeOf(options.mode),
+        _flagsOf(options),
+      );
+    } finally {
+      analysis._pendingAligns--;
+      _pendingAnalyses--;
+    }
   }
 
   /// Aligns a bare [surface]/[pronunciation] pair. Requires the
@@ -326,7 +408,8 @@ class Mecari {
 
   /// Releases the native engine. All methods of this instance throw
   /// [StateError] afterwards; [dispose] itself is idempotent, but throws
-  /// [StateError] while an async model load is still in progress.
+  /// [StateError] while an async model load, analysis, or batch alignment is
+  /// still in progress.
   ///
   /// This does **not** free [MecariAnalysis] handles (unload and dispose
   /// never cascade to analyses). Dispose every analysis first, then the
@@ -334,85 +417,34 @@ class Mecari {
   void dispose() {
     if (_disposed) return;
     if (_loading) throw StateError('A model load is in progress');
+    if (_pendingAnalyses > 0) {
+      throw StateError('An async analysis is in progress');
+    }
     _disposed = true;
     _backend.dispose();
   }
 }
 
-/// Result of [Mecari.analyze].
+/// Result of [Mecari.analyze] or [Mecari.analyzeAsync].
 ///
 /// Holds a native handle used by [Mecari.alignToken]; call [dispose] when
 /// done (a finalizer releases the handle as a fallback). Accessors throw
-/// [StateError] after [dispose].
+/// [StateError] after [dispose]. Disposal also throws [StateError] while an
+/// asynchronous batch alignment is using this analysis.
 class MecariAnalysis {
   MecariAnalysis._({
     required MecariBackend backend,
     required String text,
     required Object handle,
-    required Map<String, Object?> json,
+    required BackendAnalysisData data,
   }) : _backend = backend,
        _text = text,
        _handle = handle,
-       _normalizedText = json['normalizedText'] as String,
-       _hasNormalizationChanges = json['hasNormalizationChanges'] as bool,
-       _hasPitchAccent = json['hasPitchAccent'] as bool,
-       _trailingWhitespace = json['trailingWhitespace'] as String,
-       _tokens = [
-         for (final token in json['tokens'] as List)
-           MecariToken.fromJson(token as Map<String, Object?>),
-       ] {
-    _resolveUtf16Offsets();
-  }
-
-  /// Resolves [MecariToken.start] and [MecariToken.end] of the tokens
-  /// from their UTF-8 byte offsets into the original text, in one pass.
-  ///
-  /// The engine reports token spans ascending and non-overlapping, so a
-  /// single cursor over the text — its UTF-16 code unit index and its
-  /// UTF-8 byte index — resolves every boundary. The cursor counts bytes
-  /// the way the engine received them from `utf8.encode`: a surrogate
-  /// pair is 4 bytes, a lone surrogate is the 3 bytes of U+FFFD. An
-  /// offset past the end of the text (never produced by the engine)
-  /// clamps to the end.
-  void _resolveUtf16Offsets() {
-    final units = _text.codeUnits;
-    var unitIndex = 0;
-    var byteIndex = 0;
-
-    // Steps the cursor over one code point.
-    void step() {
-      final unit = units[unitIndex];
-      if (unit < 0x80) {
-        byteIndex += 1;
-        unitIndex += 1;
-      } else if (unit < 0x800) {
-        byteIndex += 2;
-        unitIndex += 1;
-      } else if (unit >= 0xD800 &&
-          unit <= 0xDBFF &&
-          unitIndex + 1 < units.length &&
-          units[unitIndex + 1] >= 0xDC00 &&
-          units[unitIndex + 1] <= 0xDFFF) {
-        byteIndex += 4;
-        unitIndex += 2;
-      } else {
-        // A BMP code point, or a lone surrogate (encoded as U+FFFD).
-        byteIndex += 3;
-        unitIndex += 1;
-      }
-    }
-
-    for (final token in _tokens) {
-      while (byteIndex < token.origByteBegin && unitIndex < units.length) {
-        step();
-      }
-      token.start = unitIndex;
-      while (byteIndex < token.origByteEnd && unitIndex < units.length) {
-        step();
-      }
-      token.end = unitIndex;
-    }
-  }
+       _normalizedText = data.normalizedText,
+       _hasNormalizationChanges = data.hasNormalizationChanges,
+       _hasPitchAccent = data.hasPitchAccent,
+       _trailingWhitespace = data.trailingWhitespace,
+       _tokens = data.tokens;
 
   /// Keeps the engine alive for as long as this analysis is reachable.
   final MecariBackend _backend;
@@ -423,6 +455,7 @@ class MecariAnalysis {
   final bool _hasPitchAccent;
   final String _trailingWhitespace;
   final List<MecariToken> _tokens;
+  int _pendingAligns = 0;
   bool _disposed = false;
 
   void _ensureNotDisposed() {
@@ -467,9 +500,15 @@ class MecariAnalysis {
   }
 
   /// Releases the native handle. This analysis cannot be used with
-  /// [Mecari.alignToken] afterwards; [dispose] itself is idempotent.
+  /// [Mecari.alignToken] afterwards; [dispose] itself is idempotent, but
+  /// throws `StateError('An async alignment is in progress')` while
+  /// [Mecari.alignAllTokensAsync] is pending. Disposal is not queued or
+  /// delayed.
   void dispose() {
     if (_disposed) return;
+    if (_pendingAligns > 0) {
+      throw StateError('An async alignment is in progress');
+    }
     _disposed = true;
     _backend.freeAnalysis(_handle);
   }

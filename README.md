@@ -114,8 +114,9 @@ mecari.unloadModel(MecariModel.readings); // false if it was not loaded
 ```
 
 Unloading, like loading, must not run concurrently with other calls on the
-same engine; it throws `StateError` while an async load is in progress and
-after `dispose`. Existing analyses are unaffected — dispose them yourself,
+same engine; it throws `StateError` while an async load or async analysis/batch
+alignment is in progress and after `dispose`. Existing analyses are unaffected
+— dispose them yourself,
 before the engine. `unloadModelById` is the `loadModelById` counterpart for
 ids beyond the known `MecariModel`s.
 
@@ -287,12 +288,38 @@ parts into `MecariToken.pronunciation`.
 
 ### Threading and isolates
 
-All engine calls are synchronous and must not run concurrently on the same
-engine instance. Short texts on the main isolate are fine; for heavier work
-run the whole pipeline — `Mecari.create`, model loading, `analyze` — inside
-one background isolate, e.g. `await Isolate.run(() => …)`. `Mecari` and
-`MecariAnalysis` hold native pointers and cannot be passed across isolates;
-create, use and dispose them on the same isolate.
+In Flutter, prefer `analyzeAsync` and `alignAllTokensAsync` for analysis and
+batch furigana alignment. On native platforms they run the native work, JSON
+decoding, token construction, and offset calculation in a background isolate;
+`loadModelAsync` and `loadModelFileAsync` similarly keep model loading off the
+UI isolate. On the web these operations run synchronously and return
+already-complete futures. `Mecari.create` also prewarms the process-wide ICU
+data, off the calling isolate on native platforms.
+
+```dart
+final analysis = await mecari.analyzeAsync(
+  text,
+  model: MecariModel.readingsPitch,
+);
+final alignments = await mecari.alignAllTokensAsync(analysis);
+// Use the results, then dispose the analysis before the engine.
+analysis.dispose();
+```
+
+Synchronous `analyze`, `alignToken`, and `alignAllTokens` remain useful for
+short texts. While an async model load is in progress, every other call throws
+`StateError`. While one or more async analyses/batch alignments are pending,
+read-only calls and additional async analyses are allowed, but `loadModel`,
+`loadModelById`, `loadModelFile`, `loadModelAsync`, `loadModelFileAsync`,
+`loadPronAligner`, `loadPronAlignerFile`, `unloadModel`, `unloadModelById`, and
+`dispose` throw
+`StateError('An async analysis is in progress')`. Calls are not queued or
+automatically awaited. A disposed `MecariAnalysis` cannot be batch-aligned;
+while `alignAllTokensAsync` is pending, that analysis's `dispose` throws
+`StateError('An async alignment is in progress')` instead of freeing its handle.
+
+`Mecari` and `MecariAnalysis` hold native pointers and cannot be passed across
+isolates by application code; create, use and dispose them on the same isolate.
 
 ### Errors
 

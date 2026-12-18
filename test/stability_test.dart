@@ -98,7 +98,7 @@ void main() {
   }, skip: modelsSkip);
 
   test(
-    '1,000 create/load/analyze/dispose cycles grow RSS by at most 20 MiB',
+    '1,000 sync/async analysis lifecycles grow RSS by at most 20 MiB',
     () async {
       var rss100 = 0;
       var rss1000 = 0;
@@ -110,6 +110,11 @@ void main() {
           model: MecariModel.readings,
         );
         analysis.dispose();
+        final asyncAnalysis = await engine.analyzeAsync(
+          sentences[(i - 1) % sentences.length],
+          model: MecariModel.readings,
+        );
+        asyncAnalysis.dispose();
         engine.dispose();
         if (i == 100) rss100 = ProcessInfo.currentRss;
         if (i == 1000) rss1000 = ProcessInfo.currentRss;

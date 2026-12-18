@@ -10,6 +10,12 @@ import 'dart:ffi' as ffi;
 @ffi.Native<ffi.Int32 Function()>()
 external int mecari_api_version();
 
+/// Initializes process-wide data (ICU). Idempotent and thread-safe; every other
+/// entry point still initializes lazily, so calling this is optional. Lets a
+/// caller pay the one-time cost (tens of ms) off its UI thread.
+@ffi.Native<ffi.Void Function()>()
+external void mecari_init();
+
 /// Upstream google/mecari commit sha. Static string, do not free.
 @ffi.Native<ffi.Pointer<ffi.Char> Function()>()
 external ffi.Pointer<ffi.Char> mecari_upstream_revision();
@@ -136,8 +142,9 @@ external ffi.Pointer<ffi.Char> mecari_analysis_to_json(
 );
 
 /// Aligns pronunciation of token `token_index` (mapped back to the original
-/// text via normalization edits). MECARI_ALIGN_IS_SEMIOTIC is taken from the
-/// token and ignored in `flags`. Returns JSON array of AlignedSpan.
+/// text via normalization edits). A NULL pronunciation joins all of the token's
+/// pron parts. MECARI_ALIGN_IS_SEMIOTIC is taken from the token and ignored in
+/// `flags`. Returns JSON array of AlignedSpan.
 @ffi.Native<
   ffi.Int32 Function(
     ffi.Pointer<MecariEngine>,
@@ -155,6 +162,31 @@ external int mecari_analysis_align_token(
   ffi.Pointer<MecariAnalysis> analysis,
   int token_index,
   ffi.Pointer<ffi.Char> pronunciation,
+  int mode,
+  int flags,
+  ffi.Pointer<ffi.Pointer<ffi.Char>> json_out,
+  ffi.Pointer<ffi.Pointer<ffi.Char>> error_out,
+);
+
+/// Aligns every token of `analysis` with its own pronunciation (all pron parts
+/// joined), like mecari_analysis_align_token(token_index=i, pronunciation=NULL)
+/// for each i. Returns a JSON array with one entry per token: an AlignedSpan
+/// array, or null when the token has no pron parts, any part is a special
+/// pronunciation (mecari_is_special_pronunciation), or aligning it fails.
+/// Requires the pron aligner (otherwise an error, like align_token).
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<MecariEngine>,
+    ffi.Pointer<MecariAnalysis>,
+    ffi.Int32,
+    ffi.Uint32,
+    ffi.Pointer<ffi.Pointer<ffi.Char>>,
+    ffi.Pointer<ffi.Pointer<ffi.Char>>,
+  )
+>()
+external int mecari_analysis_align_all(
+  ffi.Pointer<MecariEngine> engine,
+  ffi.Pointer<MecariAnalysis> analysis,
   int mode,
   int flags,
   ffi.Pointer<ffi.Pointer<ffi.Char>> json_out,

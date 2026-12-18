@@ -1,3 +1,18 @@
+## Unreleased
+
+- Added `Mecari.analyzeAsync`, which moves native analysis, JSON decoding,
+  token construction, and UTF-16 offset calculation to a background isolate;
+  added `alignAllTokens` and `alignAllTokensAsync` for one-call batch furigana
+  alignment. On the web, async variants run synchronously and return completed
+  futures.
+- `Mecari.create` now prewarms ICU data (in a background isolate on native
+  platforms). Model/aligner changes, model unloading, and engine disposal are
+  rejected while async analysis or batch alignment is pending; read-only calls
+  and concurrent async analyses remain available.
+- `MecariAnalysis.dispose` throws
+  `StateError('An async alignment is in progress')` while batch alignment is
+  using that analysis, preventing its native handle from being freed early.
+
 ## 0.1.0-dev.5
 
 - Significantly lower analysis memory: the native engine no longer
