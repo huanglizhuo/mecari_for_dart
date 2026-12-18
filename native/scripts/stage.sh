@@ -21,22 +21,27 @@ OVERLAY="$STAGE/mecari_for_dart"
 mkdir -p "$STAGE"
 rsync -a --delete --exclude .git --exclude 'bazel-*' "$SRC/" "$STAGE/"
 
-# 2. T30: apply our upstream patch (optional Analyze visualizations +
-#    single-model unload) to the staged copy — third_party/mecari itself is
-#    never modified. Idempotent like apply_export_patches.sh: rsync above
-#    normally restores the pristine files (patched files differ in size or
-#    mtime), so this is a safety net for re-runs.
-UPSTREAM_PATCH="$ROOT/native/patches/mecari_web_demo_optional_visualizations.patch"
-if [ ! -f "$UPSTREAM_PATCH" ]; then
-  echo "stage.sh: missing $UPSTREAM_PATCH" >&2
-  exit 1
-fi
-if patch -p1 -R -s -f --dry-run -d "$STAGE" < "$UPSTREAM_PATCH" >/dev/null 2>&1; then
-  echo "upstream patch already applied: ${UPSTREAM_PATCH##*/}"
-else
-  patch -p1 -s -f -d "$STAGE" < "$UPSTREAM_PATCH"
-  echo "upstream patch applied: ${UPSTREAM_PATCH##*/}"
-fi
+# 2. Apply upstream patches in a fixed order to the staged copy —
+#    third_party/mecari itself is never modified. Idempotent like
+#    apply_export_patches.sh: rsync above normally restores the pristine files
+#    (patched files differ in size or mtime), so this is a safety net for
+#    re-runs.
+UPSTREAM_PATCHES=(
+  "$ROOT/native/patches/mecari_web_demo_optional_visualizations.patch"
+  "$ROOT/native/patches/mecari_web_demo_load_model_file.patch"
+)
+for upstream_patch in "${UPSTREAM_PATCHES[@]}"; do
+  if [ ! -f "$upstream_patch" ]; then
+    echo "stage.sh: missing $upstream_patch" >&2
+    exit 1
+  fi
+  if patch -p1 -R -s -f --dry-run -d "$STAGE" < "$upstream_patch" >/dev/null 2>&1; then
+    echo "upstream patch already applied: ${upstream_patch##*/}"
+  else
+    patch -p1 -s -f -d "$STAGE" < "$upstream_patch"
+    echo "upstream patch applied: ${upstream_patch##*/}"
+  fi
+done
 
 # 3. Our overlay (C ABI sources + Bazel BUILD; created in T03 — missing
 #    items are skipped). Copied fresh each run (step 1 removed the previous

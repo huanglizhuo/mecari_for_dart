@@ -157,7 +157,10 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  /* 1. API version + upstream revision. */
+  /* 1. API version + upstream revision + idempotent initialization. */
+  mecari_init();
+  mecari_init();
+  check(1, "mecari_init can be called repeatedly");
   check(mecari_api_version() == 1, "mecari_api_version() == 1");
   const char* rev = mecari_upstream_revision();
   check(rev != NULL && strncmp(rev, "994d38ee", 8) == 0,
@@ -177,20 +180,29 @@ int main(int argc, char** argv) {
   mecari_string_free(err);
   err = NULL;
 
-  /* 3. Load readings (file API), prons (bytes API), pron aligner (file API). */
+  /* 3. Load readings (uncompressed file API) and prons (bytes API). */
+  const char* missing_path = path_for(models_dir, "does-not-exist.bin");
+  code = mecari_engine_load_model_file(engine, "mecari_readings", missing_path,
+                                       &err);
+  check(code != 0, "load_model_file(missing path) returns non-zero");
+  check(err != NULL && strstr(err, missing_path) != NULL,
+        "load_model_file(missing path) error contains the path");
+  mecari_string_free(err);
+  err = NULL;
+
   double t0 = now_ms();
   code = mecari_engine_load_model_file(
       engine, "mecari_readings",
-      path_for(models_dir, "mecari_readings.bin.xz"), &err);
+      path_for(models_dir, "mecari_readings.bin"), &err);
   const double readings_load_ms = now_ms() - t0;
   if (code != 0) {
     printf("load_model_file(mecari_readings) failed: %s\n",
            err != NULL ? err : "(null)");
   }
-  check(code == 0, "load_model_file(mecari_readings.bin.xz) succeeds");
+  check(code == 0, "load_model_file(mecari_readings.bin) succeeds");
   mecari_string_free(err);
   err = NULL;
-  printf("timing: load mecari_readings.bin.xz (file API): %.1f ms\n",
+  printf("timing: load mecari_readings.bin (file API): %.1f ms\n",
          readings_load_ms);
 
   size_t prons_size = 0;
@@ -214,25 +226,10 @@ int main(int argc, char** argv) {
   printf("timing: load mecari_prons.bin.xz (bytes API): %.1f ms\n",
          prons_load_ms);
 
-  t0 = now_ms();
-  code = mecari_engine_load_pron_aligner_file(
-      engine, path_for(models_dir, "mecari_pron_aligner.bin"), &err);
-  const double aligner_load_ms = now_ms() - t0;
-  if (code != 0) {
-    printf("load_pron_aligner_file failed: %s\n",
-           err != NULL ? err : "(null)");
-  }
-  check(code == 0, "load_pron_aligner_file(mecari_pron_aligner.bin) succeeds");
-  mecari_string_free(err);
-  err = NULL;
-  printf("timing: load mecari_pron_aligner.bin (file API): %.1f ms\n",
-         aligner_load_ms);
-
   check(mecari_engine_has_model(engine, "mecari_readings"),
         "has_model(mecari_readings) is true");
   check(!mecari_engine_has_model(engine, "no_such_model"),
         "has_model(unknown id) is false");
-  check(mecari_engine_has_pron_aligner(engine), "has_pron_aligner is true");
 
   /* 4. Analyze 東京へ行く with the readings model. */
   static const char kInput[] = "東京へ行く";
@@ -260,6 +257,89 @@ int main(int argc, char** argv) {
           "readings: へ token pron is へ");
     check(tokens_reconstruct_input(json, kInput),
           "readings: token surfaces reconstruct the input");
+  }
+
+  /* 4b. align_all requires the aligner, then matches align_token(NULL). */
+  if (analysis != NULL) {
+    char* all_json = NULL;
+    code = mecari_analysis_align_all(
+        engine, analysis, MECARI_PRON_COMPARE_STRICT,
+        MECARI_ALIGN_FINE_GRAINED, &all_json, &err);
+    check(code != 0, "align_all without aligner returns non-zero");
+    check(all_json == NULL, "align_all without aligner leaves json_out NULL");
+    check(err != NULL && strstr(err, "PronAlignerData is not loaded") != NULL,
+          "align_all without aligner returns the aligner error");
+    mecari_string_free(all_json);
+    mecari_string_free(err);
+    err = NULL;
+  }
+
+  t0 = now_ms();
+  code = mecari_engine_load_pron_aligner_file(
+      engine, path_for(models_dir, "mecari_pron_aligner.bin"), &err);
+  const double aligner_load_ms = now_ms() - t0;
+  if (code != 0) {
+    printf("load_pron_aligner_file failed: %s\n",
+           err != NULL ? err : "(null)");
+  }
+  check(code == 0, "load_pron_aligner_file(mecari_pron_aligner.bin) succeeds");
+  mecari_string_free(err);
+  err = NULL;
+  printf("timing: load mecari_pron_aligner.bin (file API): %.1f ms\n",
+         aligner_load_ms);
+  check(mecari_engine_has_pron_aligner(engine), "has_pron_aligner is true");
+
+  if (json != NULL && analysis != NULL) {
+    char* all_json = NULL;
+    code = mecari_analysis_align_all(
+        engine, analysis, MECARI_PRON_COMPARE_STRICT,
+        MECARI_ALIGN_FINE_GRAINED, &all_json, &err);
+    check(code == 0 && all_json != NULL, "align_all(東京へ行く) succeeds");
+    mecari_string_free(err);
+    err = NULL;
+
+    char* per_token[64] = {0};
+    int token_count = 0;
+    while (token_count < 64) {
+      char* surf = json_dup_string(json, "surface", token_count);
+      if (surf == NULL) break;
+      free(surf);
+      token_count++;
+    }
+    check(token_count > 0 && token_count < 64,
+          "align_all test finds the analysis token count");
+    size_t expected_size = 2;
+    int per_token_ok = 1;
+    for (int i = 0; i < token_count; i++) {
+      code = mecari_analysis_align_token(
+          engine, analysis, (size_t)i, NULL, MECARI_PRON_COMPARE_STRICT,
+          MECARI_ALIGN_FINE_GRAINED, &per_token[i], &err);
+      if (code != 0 || per_token[i] == NULL) {
+        per_token_ok = 0;
+        mecari_string_free(err);
+        err = NULL;
+        break;
+      }
+      expected_size += strlen(per_token[i]) + (i > 0 ? 1u : 0u);
+    }
+    check(per_token_ok, "align_token(NULL) succeeds for every token");
+    if (per_token_ok && all_json != NULL) {
+      char* expected = malloc(expected_size + 1);
+      check(expected != NULL, "allocate expected align_all JSON");
+      if (expected != NULL) {
+        strcpy(expected, "[");
+        for (int i = 0; i < token_count; i++) {
+          if (i > 0) strcat(expected, ",");
+          strcat(expected, per_token[i]);
+        }
+        strcat(expected, "]");
+        check(strcmp(all_json, expected) == 0,
+              "align_all has one entry per token, byte-matching align_token(NULL)");
+      }
+      free(expected);
+    }
+    for (int i = 0; i < token_count; i++) mecari_string_free(per_token[i]);
+    mecari_string_free(all_json);
   }
 
   /* 5. Same input with the prons model. */

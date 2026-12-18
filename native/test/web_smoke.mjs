@@ -98,7 +98,10 @@ const main = async () => {
 
   // --- checks (mirrors native/test/mecari_smoke.c 1-7) ---------------------
 
-  /* 1. API version + upstream revision. */
+  /* 1. API version + upstream revision + idempotent initialization. */
+  mod._mecari_init();
+  mod._mecari_init();
+  check(true, 'mecari_init can be called repeatedly');
   check(mod._mecari_api_version() === 1, 'mecari_api_version() == 1');
   const rev = mod.UTF8ToString(mod._mecari_upstream_revision()); // static, do not free
   check(rev.startsWith('994d38ee'), 'mecari_upstream_revision() starts with 994d38ee');
@@ -120,7 +123,7 @@ const main = async () => {
     mod._free(idPtr);
   }
 
-  /* 3. Load readings, prons and the pron aligner (all via the bytes API). */
+  /* 3. Load readings and prons (all via the bytes API). */
   const loadBytes = async (name, id, fn) => {
     const bytes = await readFile(join(modelsDir, name));
     const t0 = performance.now();
@@ -144,11 +147,6 @@ const main = async () => {
   check(r.code === 0, 'load_model(mecari_prons bytes) succeeds');
   console.log(`timing: load mecari_prons.bin.xz (bytes API): ${r.ms.toFixed(1)} ms`);
 
-  r = await loadBytes('mecari_pron_aligner.bin', '', (data, size) =>
-      mod._mecari_engine_load_pron_aligner(engine, data, size, errSlot));
-  check(r.code === 0, 'load_pron_aligner(mecari_pron_aligner.bin bytes) succeeds');
-  console.log(`timing: load mecari_pron_aligner.bin (bytes API): ${r.ms.toFixed(1)} ms`);
-
   {
     const readingsId = allocUtf8('mecari_readings');
     const bogusId = allocUtf8('no_such_model');
@@ -159,7 +157,6 @@ const main = async () => {
     mod._free(bogusId);
     mod._free(readingsId);
   }
-  check(mod._mecari_engine_has_pron_aligner(engine) === 1, 'has_pron_aligner is true');
 
   /* 4. Analyze 東京へ行く with the readings model. */
   const input = '東京へ行く';
@@ -202,6 +199,56 @@ const main = async () => {
     check(json.includes('"pronunciation":"へ"'), 'readings: へ token pron is へ');
     check(reconstructsInput(json), 'readings: token surfaces reconstruct the input');
   }
+
+  /* 4b. align_all requires the aligner, then matches align_token(NULL). */
+  const alignJsonSlot = allocSlot();
+  if (analysis !== 0) {
+    const code = mod._mecari_analysis_align_all(
+        engine, analysis, /* strict */ 0, /* fine-grained */ 1 << 4,
+        alignJsonSlot, errSlot);
+    check(code !== 0, 'align_all without aligner returns non-zero');
+    check(readPtr(alignJsonSlot) === 0,
+          'align_all without aligner leaves json_out NULL');
+    check((takeErr() ?? '').includes('PronAlignerData is not loaded'),
+          'align_all without aligner returns the aligner error');
+  }
+
+  r = await loadBytes('mecari_pron_aligner.bin', '', (data, size) =>
+      mod._mecari_engine_load_pron_aligner(engine, data, size, errSlot));
+  check(r.code === 0, 'load_pron_aligner(mecari_pron_aligner.bin bytes) succeeds');
+  console.log(`timing: load mecari_pron_aligner.bin (bytes API): ${r.ms.toFixed(1)} ms`);
+  check(mod._mecari_engine_has_pron_aligner(engine) === 1, 'has_pron_aligner is true');
+
+  if (json !== null && analysis !== 0) {
+    const code = mod._mecari_analysis_align_all(
+        engine, analysis, /* strict */ 0, /* fine-grained */ 1 << 4,
+        alignJsonSlot, errSlot);
+    const allJson = readPtr(alignJsonSlot) !== 0 ?
+        takeString(readPtr(alignJsonSlot)) : null;
+    check(code === 0 && allJson !== null, 'align_all(東京へ行く) succeeds');
+    if (code !== 0) takeErr();
+    if (allJson !== null) {
+      const tokens = JSON.parse(json).tokens;
+      const allItems = JSON.parse(allJson);
+      check(allItems.length === tokens.length,
+            'align_all array length equals the token count');
+      let allMatch = true;
+      for (let i = 0; i < tokens.length; i++) {
+        const itemCode = mod._mecari_analysis_align_token(
+            engine, analysis, i, 0, /* strict */ 0,
+            /* fine-grained */ 1 << 4, alignJsonSlot, errSlot);
+        const itemJson = readPtr(alignJsonSlot) !== 0 ?
+            takeString(readPtr(alignJsonSlot)) : null;
+        if (itemCode !== 0 || itemJson === null ||
+            (allItems[i] !== null && JSON.stringify(allItems[i]) !== itemJson)) {
+          allMatch = false;
+        }
+        if (itemCode !== 0) takeErr();
+      }
+      check(allMatch, 'every non-null align_all item byte-matches align_token(NULL)');
+    }
+  }
+  mod._free(alignJsonSlot);
 
   /* 5. Same input with the prons model. */
   r = analyze('mecari_prons');

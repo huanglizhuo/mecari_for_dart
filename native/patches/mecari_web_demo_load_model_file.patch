@@ -1,0 +1,188 @@
+mecari_for_dart (T32): load model files without a full-file intermediate copy.
+
+Adds aligned-buffer allocation with writable storage, factors uncompressed model
+loading around ownership of that buffer, and adds LoadModelFile. Uncompressed
+files are read directly into aligned storage; XZ files are fed to the existing
+streaming decompressor in 64 KiB chunks. File errors include the path.
+
+Applied after mecari_web_demo_optional_visualizations.patch by stage.sh.
+
+--- a/mecari/web_demo/mecari_web_demo_core.h
++++ b/mecari/web_demo/mecari_web_demo_core.h
+@@ -37,6 +37,8 @@
+ 
+ namespace mecari::web_demo {
+ 
++class AlignedByteBuffer;
++
+ // Incremental XZ stream decoder with explicit memory and output size caps.
+ class StreamingXzDecompressor {
+  public:
+@@ -163,6 +165,10 @@
+   absl::Status LoadModelBytes(absl::string_view model_id,
+                               absl::string_view bytes);
+ 
++  // Loads a model directly from an uncompressed or XZ-compressed file.
++  absl::Status LoadModelFile(absl::string_view model_id,
++                             const std::string& path);
++
+   // Loads uncompressed `mecari_pron_aligner.bin` FlatBuffer bytes into 8-byte
+   // aligned storage and validates the FlatBuffer + Elias-Fano structures.
+   absl::Status LoadPronAlignerBytes(absl::string_view bytes);
+@@ -225,6 +231,8 @@
+ 
+   absl::Status LoadUncompressedModelBytes(absl::string_view model_id,
+                                           absl::string_view bytes);
++  absl::Status LoadUncompressedModelBuffer(absl::string_view model_id,
++                                           AlignedByteBuffer buf);
+ 
+   absl::flat_hash_map<std::string, std::unique_ptr<LoadedModelHolder>> models_;
+   std::unique_ptr<PronAlignerHolder> pron_aligner_;
+--- a/mecari/web_demo/mecari_web_demo_core.cc
++++ b/mecari/web_demo/mecari_web_demo_core.cc
+@@ -17,6 +17,7 @@
+ #include <algorithm>
+ #include <cstddef>
+ #include <cstdint>
++#include <cstdio>
+ #include <cstring>
+ #include <memory>
+ #include <new>
+@@ -76,6 +77,8 @@
+     "7zXZ\x00",
+     6);
+ 
++}  // namespace
++
+ // Owns an 8-byte aligned byte buffer so FlatBuffers fields marked with
+ // `(force_align: 8)` (such as `PronAlignerDataFbs.fingerprints`) remain
+ // properly aligned on both 64-bit native and 32-bit WebAssembly targets.
+@@ -83,10 +86,14 @@
+  public:
+   AlignedByteBuffer() = default;
+ 
+-  explicit AlignedByteBuffer(absl::string_view bytes) : size_(bytes.size()) {
++  explicit AlignedByteBuffer(size_t size) : size_(size) {
+     const size_t alloc_size = size_ == 0 ? 8 : size_;
+     data_ =
+         static_cast<uint8_t*>(::operator new(alloc_size, std::align_val_t{8}));
++  }
++
++  explicit AlignedByteBuffer(absl::string_view bytes)
++      : AlignedByteBuffer(bytes.size()) {
+     if (size_ > 0) {
+       std::memcpy(data_, bytes.data(), size_);
+     }
+@@ -115,6 +122,7 @@
+   }
+ 
+   const uint8_t* data() const { return data_; }
++  uint8_t* mutable_data() { return data_; }
+   size_t size() const { return size_; }
+ 
+  private:
+@@ -130,6 +138,8 @@
+   size_t size_ = 0;
+ };
+ 
++namespace {
++
+ struct ByteSpan {
+   size_t begin = 0;
+   size_t end = 0;
+@@ -542,15 +552,93 @@
+     return LoadModelFromDecompressor(model_id, decompressor);
+   }
+   return LoadUncompressedModelBytes(model_id, bytes);
++}
++
++absl::Status MecariWebDemoEngine::LoadModelFile(absl::string_view model_id,
++                                                const std::string& path) {
++  const auto with_path = [&path](absl::Status status) {
++    if (status.ok()) return status;
++    return absl::Status(status.code(),
++                        absl::StrCat(path, ": ", status.message()));
++  };
++  if (model_id.empty()) {
++    return with_path(absl::InvalidArgumentError("model_id must not be empty."));
++  }
++  std::FILE* file = std::fopen(path.c_str(), "rb");
++  if (file == nullptr) {
++    return absl::NotFoundError(absl::StrCat("Failed to open file: ", path));
++  }
++
++  char header[kXzMagicHeader.size()];
++  const size_t header_size = std::fread(header, 1, sizeof(header), file);
++  if (std::ferror(file) != 0) {
++    std::fclose(file);
++    return absl::InternalError(absl::StrCat("Failed to read file: ", path));
++  }
++  if (header_size == 0) {
++    std::fclose(file);
++    return with_path(absl::InvalidArgumentError("Model buffer is empty."));
++  }
++
++  if (absl::StartsWith(absl::string_view(header, header_size),
++                       kXzMagicHeader)) {
++    StreamingXzDecompressor decompressor;
++    absl::Status status =
++        decompressor.FeedChunk(absl::string_view(header, header_size));
++    if (!status.ok()) {
++      std::fclose(file);
++      return with_path(status);
++    }
++    char chunk[64 * 1024];
++    size_t chunk_size;
++    while ((chunk_size = std::fread(chunk, 1, sizeof(chunk), file)) > 0) {
++      status = decompressor.FeedChunk(absl::string_view(chunk, chunk_size));
++      if (!status.ok()) {
++        std::fclose(file);
++        return with_path(status);
++      }
++    }
++    const bool read_error = std::ferror(file) != 0;
++    std::fclose(file);
++    if (read_error) {
++      return absl::InternalError(absl::StrCat("Failed to read file: ", path));
++    }
++    return with_path(LoadModelFromDecompressor(model_id, decompressor));
++  }
++
++  if (std::fseek(file, 0, SEEK_END) != 0) {
++    std::fclose(file);
++    return absl::InternalError(absl::StrCat("Failed to read file: ", path));
++  }
++  const long file_size = std::ftell(file);
++  if (file_size < 0 || std::fseek(file, 0, SEEK_SET) != 0) {
++    std::fclose(file);
++    return absl::InternalError(absl::StrCat("Failed to read file: ", path));
++  }
++  AlignedByteBuffer aligned_buf(static_cast<size_t>(file_size));
++  const size_t bytes_read = std::fread(aligned_buf.mutable_data(), 1,
++                                       aligned_buf.size(), file);
++  const bool read_error =
++      bytes_read != aligned_buf.size() || std::ferror(file) != 0;
++  std::fclose(file);
++  if (read_error) {
++    return absl::InternalError(absl::StrCat("Failed to read file: ", path));
++  }
++  return with_path(
++      LoadUncompressedModelBuffer(model_id, std::move(aligned_buf)));
+ }
+ 
+ absl::Status MecariWebDemoEngine::LoadUncompressedModelBytes(
+     absl::string_view model_id, absl::string_view bytes) {
+-  if (bytes.size() <
++  return LoadUncompressedModelBuffer(model_id, AlignedByteBuffer(bytes));
++}
++
++absl::Status MecariWebDemoEngine::LoadUncompressedModelBuffer(
++    absl::string_view model_id, AlignedByteBuffer aligned_buf) {
++  if (aligned_buf.size() <
+       flatbuffers::FlatBufferBuilder::kFileIdentifierLength + 4) {
+     return absl::InvalidArgumentError("Model FlatBuffer is too small.");
+   }
+-  AlignedByteBuffer aligned_buf(bytes);
+   const absl::string_view identifier(
+       flatbuffers::GetBufferIdentifier(aligned_buf.data()),
+       flatbuffers::FlatBufferBuilder::kFileIdentifierLength);

@@ -74,3 +74,38 @@ while read -r sha name; do
   [[ -f "$DEST/$name" ]] || continue
   printf '%s  %s\n' "$sha" "$name"
 done < "$DEST/SHA256SUMS.txt" | (cd "$DEST" && check_sums)
+
+# Generate the uncompressed readings model used by the native smoke test's
+# uncompressed file-loading path. It is derived from the verified .bin.xz and
+# intentionally is not added to SHA256SUMS.txt.
+SMOKE_MODEL=mecari_readings.bin
+SMOKE_MODEL_SIZE=17265192
+
+# Decompresses "$1" (.bin.xz) to "$2": prefers the xz CLI, falls back to
+# python3's stdlib lzma module when xz is not installed (Windows Git Bash).
+decompress() {
+  if command -v xz >/dev/null 2>&1; then
+    xz -dc "$1" > "$2"
+  else
+    python3 - "$1" "$2" <<'EOF'
+import lzma, sys
+with open(sys.argv[1], 'rb') as src:
+    data = lzma.decompress(src.read())
+with open(sys.argv[2], 'wb') as dest:
+    dest.write(data)
+EOF
+  fi
+}
+
+if [[ -f "$DEST/$SMOKE_MODEL" ]]; then
+  smoke_model_size=$(wc -c < "$DEST/$SMOKE_MODEL")
+else
+  smoke_model_size=0
+fi
+if [[ "$smoke_model_size" -eq "$SMOKE_MODEL_SIZE" ]]; then
+  echo "skip $SMOKE_MODEL (already present, size OK)"
+else
+  echo "Generating $SMOKE_MODEL for smoke tests ..."
+  decompress "$DEST/mecari_readings.bin.xz" "$DEST/$SMOKE_MODEL.tmp"
+  mv "$DEST/$SMOKE_MODEL.tmp" "$DEST/$SMOKE_MODEL"
+fi

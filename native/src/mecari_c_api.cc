@@ -114,21 +114,27 @@ void AppendJsonString(absl::string_view s, std::string* out) {
 }
 
 // Serializes spans as a JSON array per the AlignedSpan schema.
-char* SpansToJson(const std::vector<WebDemoAlignedSpan>& spans) {
-  std::string out = "[";
+void AppendSpansToJson(const std::vector<WebDemoAlignedSpan>& spans,
+                       std::string* out) {
+  out->push_back('[');
   for (size_t i = 0; i < spans.size(); ++i) {
-    if (i > 0) out.push_back(',');
-    out.append("{\"text\":");
-    AppendJsonString(spans[i].text, &out);
-    out.append(",\"pronunciation\":");
-    AppendJsonString(spans[i].pronunciation, &out);
-    out.append(",\"isTrivial\":");
-    out.append(spans[i].is_trivial ? "true" : "false");
-    out.append(",\"isForeignScript\":");
-    out.append(spans[i].is_foreign_script ? "true" : "false");
-    out.push_back('}');
+    if (i > 0) out->push_back(',');
+    out->append("{\"text\":");
+    AppendJsonString(spans[i].text, out);
+    out->append(",\"pronunciation\":");
+    AppendJsonString(spans[i].pronunciation, out);
+    out->append(",\"isTrivial\":");
+    out->append(spans[i].is_trivial ? "true" : "false");
+    out->append(",\"isForeignScript\":");
+    out->append(spans[i].is_foreign_script ? "true" : "false");
+    out->push_back('}');
   }
-  out.push_back(']');
+  out->push_back(']');
+}
+
+char* SpansToJson(const std::vector<WebDemoAlignedSpan>& spans) {
+  std::string out;
+  AppendSpansToJson(spans, &out);
   return CopyCString(out);
 }
 
@@ -173,10 +179,46 @@ struct MecariAnalysis {
   WebDemoAnalysisResult result;
 };
 
+namespace {
+
+absl::StatusOr<std::vector<WebDemoAlignedSpan>> AlignAnalysisToken(
+    const MecariEngine* engine, const MecariAnalysis* analysis,
+    size_t token_index, const char* pronunciation, int32_t mode,
+    uint32_t flags) {
+  if (token_index >= analysis->result.tokens.size()) {
+    return absl::InvalidArgumentError(
+        "token_index out of range: " + std::to_string(token_index));
+  }
+  const auto& token = analysis->result.tokens[token_index];
+  WebDemoPronCompareOptions options;
+  if (!MapCompareOptions(mode, flags, &options)) {
+    return InvalidArgument("mode must be a MECARI_PRON_COMPARE_* value");
+  }
+  options.is_semiotic = token.is_semiotic;
+  std::string joined_pronunciation;
+  absl::string_view pron;
+  if (pronunciation == nullptr) {
+    for (const auto& part : token.pron_parts) {
+      joined_pronunciation.append(part.pronunciation);
+    }
+    pron = joined_pronunciation;
+  } else {
+    pron = ToView(pronunciation);
+  }
+  return engine->engine.AlignTokenPronunciation(
+      analysis->raw_input, analysis->result.normalization_edits,
+      token.orig_byte_begin, token.orig_byte_end, token.normalized_surface,
+      token.norm_byte_begin, pron, options);
+}
+
+}  // namespace
+
 // The declarations in mecari_c_api.h (included above) carry extern "C"
 // linkage and the MECARI_API export attribute; the definitions match them.
 
 int32_t mecari_api_version(void) { return MECARI_C_API_VERSION; }
+
+void mecari_init(void) { (void)EnsureIcuDataInitialized(); }
 
 const char* mecari_upstream_revision(void) {
   return MECARI_STR(MECARI_UPSTREAM_REVISION);
@@ -217,13 +259,10 @@ int32_t mecari_engine_load_model_file(MecariEngine* engine,
         InvalidArgument("engine, model_id, and path must not be null"),
         error_out);
   }
-  std::string bytes;
-  if (absl::Status s = ReadFileToString(path, &bytes); !s.ok()) {
+  if (absl::Status s = EnsureIcuDataInitialized(); !s.ok()) {
     return ToCResult(s, error_out);
   }
-  return mecari_engine_load_model(
-      engine, model_id, reinterpret_cast<const uint8_t*>(bytes.data()),
-      bytes.size(), error_out);
+  return ToCResult(engine->engine.LoadModelFile(model_id, path), error_out);
 }
 
 int32_t mecari_engine_load_pron_aligner(MecariEngine* engine,
@@ -368,39 +407,79 @@ int32_t mecari_analysis_align_token(const MecariEngine* engine,
                                     char** error_out) {
   if (error_out != nullptr) *error_out = nullptr;
   if (json_out != nullptr) *json_out = nullptr;
-  if (engine == nullptr || analysis == nullptr || pronunciation == nullptr ||
-      json_out == nullptr) {
+  if (engine == nullptr || analysis == nullptr || json_out == nullptr) {
     return ToCResult(
-        InvalidArgument(
-            "engine, analysis, pronunciation, and json_out must not be null"),
+        InvalidArgument("engine, analysis, and json_out must not be null"),
         error_out);
   }
   if (absl::Status s = EnsureIcuDataInitialized(); !s.ok()) {
     return ToCResult(s, error_out);
   }
-  if (token_index >= analysis->result.tokens.size()) {
+  absl::StatusOr<std::vector<WebDemoAlignedSpan>> spans = AlignAnalysisToken(
+      engine, analysis, token_index, pronunciation, mode, flags);
+  if (!spans.ok()) {
+    return ToCResult(spans.status(), error_out);
+  }
+  *json_out = SpansToJson(*spans);
+  if (*json_out == nullptr) {
+    return ToCResult(absl::InternalError("out of memory"), error_out);
+  }
+  return 0;
+}
+
+int32_t mecari_analysis_align_all(const MecariEngine* engine,
+                                  const MecariAnalysis* analysis, int32_t mode,
+                                  uint32_t flags, char** json_out,
+                                  char** error_out) {
+  if (error_out != nullptr) *error_out = nullptr;
+  if (json_out != nullptr) *json_out = nullptr;
+  if (engine == nullptr || analysis == nullptr || json_out == nullptr) {
     return ToCResult(
-        absl::InvalidArgumentError(
-            "token_index out of range: " + std::to_string(token_index)),
+        InvalidArgument("engine, analysis, and json_out must not be null"),
         error_out);
   }
-  const auto& token = analysis->result.tokens[token_index];
+  if (absl::Status s = EnsureIcuDataInitialized(); !s.ok()) {
+    return ToCResult(s, error_out);
+  }
   WebDemoPronCompareOptions options;
   if (!MapCompareOptions(mode, flags, &options)) {
     return ToCResult(
         InvalidArgument("mode must be a MECARI_PRON_COMPARE_* value"),
         error_out);
   }
-  options.is_semiotic = token.is_semiotic;  // From the token; flag bit ignored.
-  absl::StatusOr<std::vector<WebDemoAlignedSpan>> spans =
-      engine->engine.AlignTokenPronunciation(
-          analysis->raw_input, analysis->result.normalization_edits,
-          token.orig_byte_begin, token.orig_byte_end, token.normalized_surface,
-          token.norm_byte_begin, ToView(pronunciation), options);
-  if (!spans.ok()) {
-    return ToCResult(spans.status(), error_out);
+  if (!engine->engine.HasPronAligner()) {
+    return ToCResult(
+        absl::FailedPreconditionError("PronAlignerData is not loaded."),
+        error_out);
   }
-  *json_out = SpansToJson(*spans);
+
+  std::string out = "[";
+  for (size_t i = 0; i < analysis->result.tokens.size(); ++i) {
+    if (i > 0) out.push_back(',');
+    const auto& token = analysis->result.tokens[i];
+    std::string pronunciation;
+    bool skip = token.pron_parts.empty();
+    for (const auto& part : token.pron_parts) {
+      if (MecariWebDemoEngine::IsSpecialPronunciation(part.pronunciation)) {
+        skip = true;
+        break;
+      }
+      pronunciation.append(part.pronunciation);
+    }
+    if (skip) {
+      out.append("null");
+      continue;
+    }
+    absl::StatusOr<std::vector<WebDemoAlignedSpan>> spans = AlignAnalysisToken(
+        engine, analysis, i, pronunciation.c_str(), mode, flags);
+    if (!spans.ok()) {
+      out.append("null");
+    } else {
+      AppendSpansToJson(*spans, &out);
+    }
+  }
+  out.push_back(']');
+  *json_out = CopyCString(out);
   if (*json_out == nullptr) {
     return ToCResult(absl::InternalError("out of memory"), error_out);
   }

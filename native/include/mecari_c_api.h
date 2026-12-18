@@ -45,6 +45,10 @@ typedef struct MecariAnalysis MecariAnalysis;
 #define MECARI_ALIGN_IS_SEMIOTIC (1u << 6)
 
 MECARI_API int32_t mecari_api_version(void);
+/* Initializes process-wide data (ICU). Idempotent and thread-safe; every other
+ * entry point still initializes lazily, so calling this is optional. Lets a
+ * caller pay the one-time cost (tens of ms) off its UI thread. */
+MECARI_API void mecari_init(void);
 /* Upstream google/mecari commit sha. Static string, do not free. */
 MECARI_API const char* mecari_upstream_revision(void);
 MECARI_API void mecari_string_free(char* s);
@@ -77,13 +81,24 @@ MECARI_API void mecari_analysis_free(MecariAnalysis* analysis);
 MECARI_API char* mecari_analysis_to_json(const MecariAnalysis* analysis);
 
 /* Aligns pronunciation of token `token_index` (mapped back to the original
- * text via normalization edits). MECARI_ALIGN_IS_SEMIOTIC is taken from the
- * token and ignored in `flags`. Returns JSON array of AlignedSpan. */
+ * text via normalization edits). A NULL pronunciation joins all of the token's
+ * pron parts. MECARI_ALIGN_IS_SEMIOTIC is taken from the token and ignored in
+ * `flags`. Returns JSON array of AlignedSpan. */
 MECARI_API int32_t mecari_analysis_align_token(const MecariEngine* engine,
                                                const MecariAnalysis* analysis,
                                                size_t token_index, const char* pronunciation,
                                                int32_t mode, uint32_t flags,
                                                char** json_out, char** error_out);
+/* Aligns every token of `analysis` with its own pronunciation (all pron parts
+ * joined), like mecari_analysis_align_token(token_index=i, pronunciation=NULL)
+ * for each i. Returns a JSON array with one entry per token: an AlignedSpan
+ * array, or null when the token has no pron parts, any part is a special
+ * pronunciation (mecari_is_special_pronunciation), or aligning it fails.
+ * Requires the pron aligner (otherwise an error, like align_token). */
+MECARI_API int32_t mecari_analysis_align_all(const MecariEngine* engine,
+                                             const MecariAnalysis* analysis,
+                                             int32_t mode, uint32_t flags,
+                                             char** json_out, char** error_out);
 /* Aligns a bare surface/pronunciation pair. Returns JSON array of AlignedSpan. */
 MECARI_API int32_t mecari_engine_align(const MecariEngine* engine, const char* surface,
                                        const char* pronunciation, int32_t mode, uint32_t flags,
