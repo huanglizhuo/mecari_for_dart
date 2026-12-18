@@ -77,8 +77,7 @@ target names and build scripts are documented in `native/scripts/`
 Mecari needs at least one model. The models are data files from the upstream
 [models-20261212 release](https://github.com/google/mecari/releases/tag/models-20261212)
 (license: Apache-2.0, same as upstream; the training data itself is not
-open-source, the trained models are). Download the files you need and ship
-them with your app:
+open-source, the trained models are). Download only the files you need:
 
 | Model id | File | Compressed | Uncompressed | Purpose |
 |---|---|---|---|---|
@@ -97,6 +96,21 @@ roughly 10× faster with a lower peak memory footprint (`xz -dk <file>.bin.xz`
 decompresses one), and APK/IPA/zip packaging compresses app assets anyway.
 In Flutter apps, load models with `loadModelAsync`/`loadModelFileAsync`, which
 run the load in a background isolate so the UI isolate does not drop frames.
+
+### Distribution: download models on demand
+
+Bundle only the model needed for the initial screen. Keep alternative models out
+of the app bundle and download their `.bin.xz` files when selected, verify them
+against the release's `SHA256SUMS.txt`, write via a temporary file and rename,
+then use `loadModelFileAsync`. The Flutter example implements this pattern with
+a cache under the system temporary directory; its only bundled models are
+`mecari_readings_pitch.bin` and `mecari_pron_aligner.bin`. Play Asset Delivery
+or iOS Background Assets can provide the same on-demand distribution at larger
+scales.
+
+GitHub release downloads do not provide CORS headers for browsers. Web apps
+should serve decompressed `.bin` alternatives from their own origin, as the
+example's `models/` directory does, and load them with `loadModelAsync`.
 
 ### Memory: only load the models you need
 

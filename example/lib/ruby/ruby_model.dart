@@ -228,19 +228,39 @@ abstract interface class RubyAlignmentProvider {
   String toKatakana(String pron);
 }
 
+/// Converts ruby comparison settings to the engine's alignment options.
+PronCompareOptions rubyPronCompareOptions(RubyRenderConfig config) {
+  return PronCompareOptions(
+    mode: switch (config.pronCompareMode) {
+      RubyPronCompareMode.fuzzy => PronCompareMode.fuzzy,
+      RubyPronCompareMode.custom => PronCompareMode.custom,
+      _ => PronCompareMode.strict,
+    },
+    vowelEqChoonpu: config.vowelEqChoonpu,
+    haEqWa: config.haEqWa,
+    heEqE: config.heEqE,
+    woEqO: config.woEqO,
+    fineGrained: config.fineGrained ?? true,
+    mergeTrivialSpans: config.pronCompareMode == RubyPronCompareMode.all,
+  );
+}
+
 /// [RubyAlignmentProvider] backed by a [Mecari] engine and a live
 /// [MecariAnalysis] — the port of upstream `createWasmRubyAlignmentProvider`
 /// in `web_demo/index.ts`.
 ///
-/// Token alignment uses [Mecari.alignToken], which also maps spans back
-/// to the original (unnormalized) input. [RubyPronCompareMode.all] maps to
-/// strict comparison plus `mergeTrivialSpans`, exactly like upstream.
+/// Token alignment first uses the batch-alignment cache when its token index
+/// and joined pronunciation match, then falls back to [Mecari.alignToken].
+/// [RubyPronCompareMode.all] maps to strict comparison plus
+/// `mergeTrivialSpans`, exactly like upstream.
 class MecariRubyAlignmentProvider implements RubyAlignmentProvider {
-  /// Creates a provider over [mecari] and the open [analysis].
-  MecariRubyAlignmentProvider(this._mecari, this._analysis);
+  /// Creates a provider over [mecari] and the open [analysis], optionally
+  /// using the result of [Mecari.alignAllTokensAsync].
+  MecariRubyAlignmentProvider(this._mecari, this._analysis, [this._alignments]);
 
   final Mecari _mecari;
   final MecariAnalysis _analysis;
+  final List<List<AlignedSpan>?>? _alignments;
 
   @override
   bool get hasPronAligner => _mecari.hasPronAligner;
@@ -253,21 +273,17 @@ class MecariRubyAlignmentProvider implements RubyAlignmentProvider {
     RubyToken? token,
     int? tokenIndex,
   }) {
-    final mode = switch (config.pronCompareMode) {
-      RubyPronCompareMode.fuzzy => PronCompareMode.fuzzy,
-      RubyPronCompareMode.custom => PronCompareMode.custom,
-      _ => PronCompareMode.strict,
-    };
-    final options = PronCompareOptions(
-      mode: mode,
-      vowelEqChoonpu: config.vowelEqChoonpu,
-      haEqWa: config.haEqWa,
-      heEqE: config.heEqE,
-      woEqO: config.woEqO,
-      fineGrained: config.fineGrained ?? true,
-      mergeTrivialSpans: config.pronCompareMode == RubyPronCompareMode.all,
-    );
-    final spans = tokenIndex != null
+    final options = rubyPronCompareOptions(config);
+    final alignments = _alignments;
+    final useCache =
+        alignments != null &&
+        tokenIndex != null &&
+        tokenIndex >= 0 &&
+        tokenIndex < alignments.length &&
+        pronunciation == _analysis.tokens[tokenIndex].pronunciation;
+    final spans = useCache
+        ? alignments[tokenIndex]
+        : tokenIndex != null
         ? _mecari.alignToken(
             _analysis,
             tokenIndex,
@@ -276,7 +292,7 @@ class MecariRubyAlignmentProvider implements RubyAlignmentProvider {
           )
         : _mecari.align(surface, pronunciation, options: options);
     return [
-      for (final span in spans)
+      for (final span in spans ?? const <AlignedSpan>[])
         RubyAlignedSpan(
           text: span.text,
           pronunciation: span.pronunciation,

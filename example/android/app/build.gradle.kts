@@ -1,8 +1,18 @@
+import com.flutter.gradle.FlutterExtension
+import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
+
 plugins {
     id("com.android.application")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
-    id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Keep native hooks and APK packaging on the same two supported architectures.
+// Explicit target-platform choices are left untouched.
+if (project.property("target-platform") == "android-arm,android-arm64,android-x64") {
+    extensions.extraProperties["target-platform"] = "android-arm64,android-x64"
+}
+// The Flutter Gradle Plugin must be applied after the Android Gradle plugin.
+apply(plugin = "dev.flutter.flutter-gradle-plugin")
+val flutter = extensions.getByType(FlutterExtension::class.java)
 
 android {
     namespace = "io.github.huanglizhuo.mecari_example"
@@ -27,6 +37,7 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
     buildTypes {
@@ -38,12 +49,10 @@ android {
     }
 }
 
-kotlin {
+extensions.configure(KotlinAndroidProjectExtension::class.java) {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 
-flutter {
-    source = "../.."
-}
+flutter.source = "../.."

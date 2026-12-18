@@ -6,11 +6,12 @@
 // equivalences, pauses, pitch accents, copy).
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
     show Clipboard, ClipboardData, rootBundle;
 import 'package:mecari_for_dart/mecari_for_dart.dart';
 
+import 'model_loader.dart';
 import 'ruby/ruby_model.dart';
 import 'ruby/ruby_view.dart';
 
@@ -67,11 +68,10 @@ class _HomePageState extends State<HomePage> {
   Timer? _debounce;
   int _seq = 0;
 
-  // The in-flight (or last completed) model load; loads are chained onto
-  // it because the engine throws StateError on concurrent calls while an
-  // async load is in progress. It is also the future State.dispose waits
-  // for before releasing the engine.
-  Future<void>? _modelLoad;
+  // Model loads, analyses, batch alignments and engine disposal share this
+  // serialization chain. The engine rejects model changes and disposal while
+  // any async analysis or alignment is pending.
+  Future<void>? _engineWork;
 
   // Ruby rendering options (the web demo toolbar, see index.html).
   _TrivialKana _trivialKana = _TrivialKana.strict;
@@ -86,6 +86,7 @@ class _HomePageState extends State<HomePage> {
   // The rendered ruby output of the current analysis, plus its plain-text
   // form for the copy button.
   RubyFlow? _flow;
+  List<List<AlignedSpan>?>? _alignments;
   String _plainText = '';
   bool _copied = false;
   Timer? _copyFeedbackTimer;
@@ -103,23 +104,21 @@ class _HomePageState extends State<HomePage> {
     _copyFeedbackTimer?.cancel();
     _debounce?.cancel();
     _controller.dispose();
-    _analysis?.dispose();
+    final analysis = _analysis;
     final engine = _mecari;
-    final modelLoad = _modelLoad;
-    if (engine != null && modelLoad != null) {
-      // A model load may still be in flight — the engine rejects concurrent
-      // calls while it runs, so it cannot be disposed here. Release it once
-      // the recorded load settled, on both the success and the failure
-      // path (this also covers loads still queued behind it); the engine
-      // finalizer is only the fallback, never the plan.
-      unawaited(
-        modelLoad.then(
-          (_) => engine.dispose(),
-          onError: (_) => engine.dispose(),
-        ),
-      );
-    } else {
+    final engineWork = _engineWork;
+
+    void release() {
+      analysis?.dispose();
       engine?.dispose();
+    }
+
+    if (engineWork != null) {
+      // Analysis and alignment hold native handles until their async work
+      // settles. Queued operations check mounted before touching the engine.
+      unawaited(engineWork.then((_) => release(), onError: (_) => release()));
+    } else {
+      release();
     }
     super.dispose();
   }
@@ -164,31 +163,46 @@ class _HomePageState extends State<HomePage> {
     _rerun();
   }
 
-  /// Re-runs the analysis for the current input and model, loading the model
-  /// on first use and disposing the previous analysis.
-  Future<void> _rerun() async {
+  Future<void> _enqueue(Future<void> Function() operation) {
+    Future<void> run() => operation();
+    final previous = _engineWork;
+    final pending = previous == null
+        ? run()
+        : previous.then((_) => run(), onError: (_) => run());
+    _engineWork = pending;
+    return pending;
+  }
+
+  /// Queues analysis behind earlier engine work and loads the selected model.
+  Future<void> _rerun() {
     _debounce?.cancel();
     final mecari = _mecari;
-    if (mecari == null) return;
+    if (mecari == null) return Future<void>.value();
     final seq = ++_seq;
+    return _enqueue(() => _runAnalysis(mecari, seq));
+  }
+
+  Future<void> _runAnalysis(Mecari mecari, int seq) async {
+    if (seq != _seq || !mounted) return;
     final old = _analysis;
     MecariAnalysis? next;
     Object? error;
+    (RubyFlow?, String, List<List<AlignedSpan>?>?)? rendered;
     try {
       await _ensureModelLoaded(mecari, _model);
-      // Bailing out here means a newer rerun took over (it disposes the
-      // old analysis itself) or the page is gone (State.dispose released
-      // the current analysis); nothing may be analyzed afterwards.
       if (seq != _seq || !mounted) return;
-      // The old analysis is released only now — after the model load
-      // completed and this rerun is still the current one — and right
-      // before the new analyze, so two long-text results never overlap.
-      // If the analyze below fails, the old result is already gone and
-      // only the error is shown.
+      // The old result stays alive through model loading, then is released
+      // immediately before the replacement analysis starts.
       old?.dispose();
       final text = _controller.text;
       if (text.trim().isNotEmpty) {
-        next = mecari.analyze(text, model: _model);
+        next = await mecari.analyzeAsync(text, model: _model);
+        if (seq != _seq || !mounted) {
+          next.dispose();
+          next = null;
+          return;
+        }
+        rendered = await _renderRuby(mecari, next, _rubyConfig());
       }
     } catch (e) {
       error = e;
@@ -197,76 +211,32 @@ class _HomePageState extends State<HomePage> {
       next?.dispose();
       return;
     }
-    // A model-load failure jumps here before the dispose above, with the
-    // old analysis still alive; release it before the setState below drops
-    // the reference (dispose is idempotent, so the success path — which
-    // already disposed it — is unaffected).
     old?.dispose();
-    // Render the ruby flow while the new analysis is still alive.
-    RubyFlow? flow;
-    var plainText = '';
-    if (next != null) {
-      final rendered = _renderRuby(mecari, next);
-      flow = rendered.$1;
-      plainText = rendered.$2;
-    }
     setState(() {
-      // On failure (`next == null`) this clears the state that referenced
-      // the disposed old analysis and its flow, so toolbar callbacks can
-      // no longer align against it; only the error is shown.
       _analysis = next;
-      _flow = flow;
-      _plainText = plainText;
+      _flow = rendered?.$1;
+      _plainText = rendered?.$2 ?? '';
+      _alignments = rendered?.$3;
       _error = error == null ? null : _messageOf(error);
     });
   }
 
-  /// Loads [model] from the bundled assets the first time it is selected
-  /// and unloads every other model, so only the selected model stays in
-  /// memory.
-  ///
-  /// The assets hold the uncompressed `<id>.bin` files (populated by
-  /// `tool/fetch_models.sh`; xz decoding would dominate the load time), so
-  /// the load is fast and `loadModelAsync` keeps it off the UI isolate.
-  /// Loads are serialized: the engine throws `StateError` on any other
-  /// call while an async load is in progress, so each load is chained onto
-  /// the previous one (whose failure must not block the next). The other
-  /// models are unloaded only after [model] itself loaded successfully, so
-  /// a failed switch keeps the previously working model usable (both are
-  /// briefly in memory during the switch).
-  Future<void> _ensureModelLoaded(Mecari mecari, MecariModel model) {
-    Future<void> load() async {
-      // A queued load starting after the page is gone must not call
-      // setState nor touch the engine (State.dispose may have released it
-      // via the model-load chain).
-      if (!mounted) return;
-      if (mecari.hasModel(model)) {
-        // The target is already loaded; still enforce the invariant.
-        _unloadOtherModels(mecari, model);
-        return;
-      }
-      setState(() => _loadingModel = model);
-      try {
-        final data = await rootBundle.load('assets/models/${model.id}.bin');
-        await mecari.loadModelAsync(
-          model,
-          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-        );
-        // The new model is loaded; now drop the previous ones (the engine
-        // is still alive here: State.dispose's cleanup is queued behind
-        // this very load).
-        _unloadOtherModels(mecari, model);
-      } finally {
-        if (mounted) setState(() => _loadingModel = null);
-      }
+  /// Loads [model] through the platform model source and unloads every other
+  /// model. [_enqueue] keeps this serialized with analysis and alignment.
+  Future<void> _ensureModelLoaded(Mecari mecari, MecariModel model) async {
+    if (!mounted) return;
+    if (mecari.hasModel(model)) {
+      _unloadOtherModels(mecari, model);
+      return;
     }
-
-    final pending = (_modelLoad ?? Future<void>.value()).then(
-      (_) => load(),
-      onError: (_) => load(),
-    );
-    _modelLoad = pending;
-    return pending;
+    setState(() => _loadingModel = model);
+    try {
+      await loadMecariModel(mecari, model);
+      // A failed switch leaves the previous working model loaded.
+      _unloadOtherModels(mecari, model);
+    } finally {
+      if (mounted) setState(() => _loadingModel = null);
+    }
   }
 
   /// Unloads every loaded model except [model] — the switch invariant that
@@ -298,37 +268,61 @@ class _HomePageState extends State<HomePage> {
     displayPitchAccents: _model.hasPitchAccent && _showPitch,
   );
 
-  /// Renders the ruby flow of [analysis] with the current options.
-  (RubyFlow?, String) _renderRuby(Mecari mecari, MecariAnalysis analysis) {
-    if (analysis.tokens.isEmpty) return (null, '');
+  /// Batch-aligns [analysis], then builds its ruby flow with one config.
+  Future<(RubyFlow?, String, List<List<AlignedSpan>?>?)> _renderRuby(
+    Mecari mecari,
+    MecariAnalysis analysis,
+    RubyRenderConfig config,
+  ) async {
+    if (analysis.tokens.isEmpty) return (null, '', null);
+    final alignments = await mecari.alignAllTokensAsync(
+      analysis,
+      options: rubyPronCompareOptions(config),
+    );
     final flow = renderRubyTokens(
       [for (final token in analysis.tokens) RubyToken.fromMecari(token)],
-      _rubyConfig(),
-      MecariRubyAlignmentProvider(mecari, analysis),
+      config,
+      MecariRubyAlignmentProvider(mecari, analysis, alignments),
       trailingWhitespace: analysis.trailingWhitespace,
     );
-    return (flow, rubyFlowToPlainText(flow));
+    return (flow, rubyFlowToPlainText(flow), alignments);
   }
 
-  /// Re-renders the current analysis after a toolbar change (the analysis
-  /// itself is unaffected, like re-rendering in the web demo).
-  void _updateRuby() {
-    final mecari = _mecari;
-    final analysis = _analysis;
-    if (mecari == null || analysis == null) {
-      _flow = null;
-      _plainText = '';
-      return;
-    }
-    // The engine rejects calls during an async model load; the _rerun that
-    // started the load re-renders with the current options afterwards.
-    if (_loadingModel != null) return;
-    final rendered = _renderRuby(mecari, analysis);
-    _flow = rendered.$1;
-    _plainText = rendered.$2;
+  /// Re-aligns and re-renders after a toolbar change.
+  Future<void> _updateRuby() {
+    return _enqueue(() async {
+      if (!mounted) return;
+      final mecari = _mecari;
+      final analysis = _analysis;
+      final seq = _seq;
+      if (mecari == null || analysis == null) {
+        setState(() {
+          _flow = null;
+          _alignments = null;
+          _plainText = '';
+        });
+        return;
+      }
+      try {
+        final rendered = await _renderRuby(mecari, analysis, _rubyConfig());
+        if (!mounted || seq != _seq || analysis != _analysis) return;
+        setState(() {
+          _flow = rendered.$1;
+          _plainText = rendered.$2;
+          _alignments = rendered.$3;
+        });
+      } catch (e) {
+        if (mounted && seq == _seq) {
+          setState(() => _error = _messageOf(e));
+        }
+      }
+    });
   }
 
-  void _onRubyOptionChanged() => setState(_updateRuby);
+  void _onRubyOptionChanged() {
+    setState(() {});
+    unawaited(_updateRuby());
+  }
 
   /// Copies the plain-text form of the output (upstream
   /// `rubyDomToPlainText` format) and shows feedback briefly.
@@ -354,6 +348,9 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
+    assert(
+      _alignments == null || _alignments!.length == _analysis!.tokens.length,
+    );
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Mecari')),
@@ -405,7 +402,9 @@ class _HomePageState extends State<HomePage> {
                   Text(
                     _mecari == null
                         ? 'Loading Mecari engine…'
-                        : 'Loading ${_loadingModel!.id}.bin…',
+                        : _loadingModel == MecariModel.readingsPitch
+                        ? 'Loading ${_loadingModel!.id}.bin…'
+                        : 'Downloading ${_loadingModel!.id}.bin.xz…',
                   ),
                 ],
               ),
@@ -427,7 +426,7 @@ class _HomePageState extends State<HomePage> {
                   children: [
                     _rubyToolbar(theme),
                     const SizedBox(height: 8),
-                    RubyFlowView(flow: _flow!),
+                    SizedBox(height: 420, child: RubyFlowList(flow: _flow!)),
                   ],
                 ),
               ),

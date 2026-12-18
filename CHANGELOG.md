@@ -12,6 +12,12 @@
 - `MecariAnalysis.dispose` throws
   `StateError('An async alignment is in progress')` while batch alignment is
   using that analysis, preventing its native handle from being freed early.
+- The Flutter example now analyzes and batch-aligns in the background, lazily
+  builds ruby paragraphs, and uses text spans for pitch markers. It bundles
+  only the default model and aligner (30 MiB of assets); native alternative
+  models are SHA-256-checked downloads cached as files, while web alternatives
+  are fetched from the same origin. Android release builds are limited to
+  arm64-v8a and x86_64.
 
 ## 0.1.0-dev.5
 

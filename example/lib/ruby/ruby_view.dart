@@ -4,7 +4,7 @@
 /// `.ruby-mecari__pitch` …).
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'ruby_model.dart';
 
@@ -54,15 +54,10 @@ class RubyViewStyle {
       rubyRowHeight + baseStyle.fontSize! * baseStyle.height!;
 }
 
-/// Displays a [RubyFlow] (whitespace strings and [RubySegment]s) as
-/// flowing ruby text, the Flutter counterpart of the demo's
-/// `<mecari-ruby>` element.
-///
-/// Segments flow inline inside a [Wrap]; `\n` inside whitespace ends the
-/// current run (the demo's `<br>`).
-class RubyFlowView extends StatelessWidget {
-  /// Creates a ruby flow view.
-  const RubyFlowView({
+/// Lazily displays a [RubyFlow], split into paragraphs at input newlines.
+class RubyFlowList extends StatelessWidget {
+  /// Creates a lazy ruby flow list.
+  const RubyFlowList({
     required this.flow,
     this.style = const RubyViewStyle(),
     super.key,
@@ -76,39 +71,61 @@ class RubyFlowView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final paragraphs = <RubyFlow>[<Object>[]];
+    for (final item in flow) {
+      if (item is RubySegment) {
+        paragraphs.last.add(item);
+        continue;
+      }
+      final parts = (item as String).split('\n');
+      for (var i = 0; i < parts.length; i++) {
+        if (i > 0) paragraphs.add(<Object>[]);
+        if (parts[i].isNotEmpty) paragraphs.last.add(parts[i]);
+      }
+    }
+    return RepaintBoundary(
+      child: ListView.builder(
+        itemCount: paragraphs.length,
+        itemBuilder: (context, index) => Padding(
+          padding: EdgeInsets.only(bottom: style.lineHeight),
+          child: RubyFlowView(flow: paragraphs[index], style: style),
+        ),
+      ),
+    );
+  }
+}
+
+/// Displays one paragraph of a [RubyFlow] as flowing ruby text.
+class RubyFlowView extends StatelessWidget {
+  /// Creates a ruby paragraph view.
+  const RubyFlowView({
+    required this.flow,
+    this.style = const RubyViewStyle(),
+    super.key,
+  });
+
+  /// The rendered paragraph to display.
+  final RubyFlow flow;
+
+  /// The visual style.
+  final RubyViewStyle style;
+
+  @override
+  Widget build(BuildContext context) {
     return Wrap(
       children: [
         for (final item in flow)
           if (item is RubySegment)
             RubySegmentView(segment: item, style: style)
           else
-            ..._whitespaceChildren(item as String, style),
+            Text(
+              item as String,
+              style: style.baseStyle.copyWith(
+                height: style.lineHeight / style.baseStyle.fontSize!,
+              ),
+            ),
       ],
     );
-  }
-
-  /// Whitespace becomes space runs on the text line; `\n` becomes a
-  /// full-width child that ends the current [Wrap] run (a line break).
-  static Iterable<Widget> _whitespaceChildren(
-    String whitespace,
-    RubyViewStyle style,
-  ) sync* {
-    if (whitespace.isEmpty) {
-      return;
-    }
-    // Whitespace pieces occupy a full ruby line, like every other run.
-    final lineStyle = style.baseStyle.copyWith(
-      height: style.lineHeight / style.baseStyle.fontSize!,
-    );
-    final parts = whitespace.split('\n');
-    for (var i = 0; i < parts.length; i++) {
-      if (i > 0) {
-        yield SizedBox(width: double.infinity, height: style.lineHeight);
-      }
-      if (parts[i].isNotEmpty) {
-        yield Text(parts[i], style: lineStyle);
-      }
-    }
   }
 }
 
@@ -161,22 +178,12 @@ class RubySegmentView extends StatelessWidget {
     );
   }
 
-  /// One annotation run as inline spans: the `^` phrase-start marker is
-  /// raised to the top of the annotation line (`vertical-align:
-  /// text-top` upstream), the `!` down-pitch marker to its middle.
+  /// One annotation run as inline text spans, including pitch markers.
   static List<InlineSpan> _runSpans(RubyRun run, RubyViewStyle style) {
     return [
-      if (run.phraseStart)
-        WidgetSpan(
-          alignment: PlaceholderAlignment.top,
-          child: Text('^', style: style.markerStyle),
-        ),
+      if (run.phraseStart) TextSpan(text: '^', style: style.markerStyle),
       TextSpan(text: run.text),
-      if (run.downPitch)
-        WidgetSpan(
-          alignment: PlaceholderAlignment.middle,
-          child: Text('!', style: style.markerStyle),
-        ),
+      if (run.downPitch) TextSpan(text: '!', style: style.markerStyle),
     ];
   }
 }

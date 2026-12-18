@@ -41,15 +41,25 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Missing model assets would silently produce a site that only fails at
-# runtime (rootBundle 404s), so fail the build early with the fix.
+# Missing model assets or web-only models would produce a site that fails when
+# a model is selected, so fail early with the fix.
 if [[ ! -f assets/models/mecari_readings_pitch.bin ]]; then
-  echo "ERROR: assets/models/ is empty; run example/tool/fetch_models.sh first" >&2
+  echo "ERROR: model assets are missing; run example/tool/fetch_models.sh first" >&2
   exit 1
 fi
+for id in mecari_readings mecari_prons mecari_prons_pitch mecari_tenji; do
+  if [[ ! -f "build/web_models/$id.bin" ]]; then
+    echo "ERROR: build/web_models is incomplete; run example/tool/fetch_models.sh first" >&2
+    exit 1
+  fi
+done
 
 flutter pub get
 ./tool/prepare_web.sh
 flutter build web --release --base-href "$BASE_HREF"
+mkdir -p build/web/models
+for id in mecari_readings mecari_prons mecari_prons_pitch mecari_tenji; do
+  cp "build/web_models/$id.bin" build/web/models/
+done
 
 echo "built the Pages site into build/web (base href: $BASE_HREF)"
