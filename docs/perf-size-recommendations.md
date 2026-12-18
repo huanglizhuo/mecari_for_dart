@@ -1,9 +1,35 @@
-# 性能与产物体积优化建议（调研，未实施）
+# 性能与产物体积优化建议
 
 日期：2026-12-19，基线 v0.1.0-dev.5（含 T25/T26/T28/T30/T31）。
-本文只做调研与建议，未改任何代码。内存方向已在 `docs/memory-research.md` 详述，本文只在相关处引用。
+下文保留调研时的分析与建议，实施结果以本表和 T32–T37 报告为准。内存方向已在 `docs/memory-research.md` 详述，本文只在相关处引用。
 
 测量环境：macOS arm64（M 系列），Dart JIT（`dart run`）。移动端真机预计慢 2–5 倍，结论方向不变，绝对值需真机复测（见 §6）。
+
+## 实施状态
+
+| 编号 | 建议 | 状态与结论 |
+|---|---|---|
+| P0-1 | analyze 移出 UI isolate | **已做（T33/T34）**：采用 `Isolate.run` 的 `analyzeAsync`，native 解码和对象构建也在后台完成；1 万字主 isolate 阻塞中位数 36 µs。example 已接入；Web Worker 不做，Web 异步 API 同步完成并返回已完成 Future。 |
+| P0-2 | ICU 初始化移出 UI isolate / 预热 | **已做（T32/T33）**：新增 `mecari_init`，`Mecari.create` 预热；native 在后台 isolate 执行。 |
+| P0-3 | example 模型裁剪与按需下载 | **已做（T34）**：打包资产 105 MiB → 30 MiB，release APK 142,567,733 → 71,326,558 B；备选模型校验 SHA-256 后按需加载。 |
+| P1-1 | 一次 C 调用批量 align | **已做（T32/T33/T34）**：新增 `mecari_analysis_align_all` 和 `alignAllTokens(Async)`；330 字 native 批次 152.7 → 134.3 µs。 |
+| P1-2 | JSON 改短键 / 紧凑二进制 | **不做**：`analyzeAsync` 已在后台解码，结果经 `Isolate.exit` 零拷贝转移，UI isolate 不再承担 JSON 成本。 |
+| P1-3 | example 长文本懒渲染 | **已做（T34）**：按段落 `ListView.builder`，音调标记改用 `TextSpan`；10,000 字、100 段测试首帧只构建 1 段。 |
+| P1-4 | protobuf lite / 去 full runtime | **评估后跳过（T35）**：完整改造至少 9 个上游文件、约 100–180 行 patch，超过 ≤6 个文件预算；预计收益 0.6–0.8 MB。 |
+| P1-5 | arm64 `nthbit` 快路径 | **评估后跳过（T36），候选全部回退**：broadword 初次 −5.41% 未能复现，复测为 +0.58% / +1.08%；popcount 变体也未达到 analyze 快 ≥2%。 |
+| P2-1 | 编译期裁 visualization | **已做（T35）**：macOS arm64 dylib 单项减少 132,448 B，24 份固定语料 JSON 逐字节一致。 |
+| P2-1b | runfiles、foreign_to_kana、absl 等小块 | **部分已做，其余评估后跳过（T35）**：内嵌 ICU 配置移除 runfiles 回退，连同关联项再减 33,872 B；foreign_to_kana 仍可从模型加载路径到达，gloop status 转换已是 dead code，absl 诊断路径仍可达。 |
+| P2-2 | ThinLTO | **部分采纳（T36）**：Android 采纳，arm64 减少 192,368 B；macOS 体积 +0.38%、加速仅 0.53%，回退；Web 因冻结缓存缺少 thinlto `libGL-getprocaddr.a` 链接失败，回退。Linux/Windows 已同步参数；reviewer 本地验证 linux-arm64 产物 4,621,816 B 且 smoke OK、windows-x64 产物 4,552,192 B 可构建。 |
+| P2-3 | Web 原生 wasm 异常与去 FS | **已做（T36）**：统一 `-fwasm-exceptions`，`invoke_*` 25 → 0；`-sFILESYSTEM=0` 后 JS gzip -9 减少 12,673 B。浏览器最低版本为 Chrome 95+ / Firefox 100+ / Safari 15.2+。 |
+| P2-3 | release 单独去掉 Node 环境 | **不做**：同一产物继续用于 Node web smoke；独立 release 变体的维护成本高于数 KB 收益。 |
+| P2-3 | Brotli、长缓存、hash 文件名 | **已做（T37，文档建议）**：README 给出 Web 托管配置与 `moduleUrl` 配合方式。 |
+| P2-3 | `-msimd128` | **不做**：未进行独立 A/B；PGO 已决定不做，本轮不新增指令集变体。 |
+| P2-4 | 模型加载去掉多余拷贝 | **已做（T32/T34）**：`.bin` 文件直接读入对齐缓冲，readings_pitch 加载峰值 108,675,072 → 48,513,024 B；example 使用文件加载。 |
+| P3 | PGO | **不做（T36 决策）**：profile 随上游版本失效，维护成本高。 |
+| P3 | `-mcpu` / `-march` | **不做（T36 决策）**：API 24 和 iOS 15 的最低设备仍为 armv8.0，不能提高指令集要求。 |
+| P3 | 特征串哈希算法改动 | **不做（T36 决策）**：属于上游核心算法范畴。 |
+| P3 | `memmove` / `memset` 单点修复 | **评估后跳过（T36）**：主要来自 accent 特征串多处拼接与扩容，没有满足 ≤10 行 patch 且收益达标的单点修复。 |
+| §6 | CI 体积预算 | **已做（T37）**：12 个产物按实测值 ×1.03 向上取整到 KiB 设预算，原生和 Web 构建 job 均执行检查。 |
 
 ---
 

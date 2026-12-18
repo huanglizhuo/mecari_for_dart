@@ -22,7 +22,7 @@ the upstream engine at revision `994d38ee` (tag
 | macOS | 12.0 | arm64, x64 | prebuilt `.dylib` |
 | Linux | glibc 2.38 (Ubuntu 24.04+, Debian 13, Fedora 39+) | arm64, x64 | prebuilt `.so` |
 | Windows | 10 (x64, UCRT) | x64 | prebuilt `.dll` |
-| Web | browsers with WebAssembly + ES modules | wasm32 | prebuilt `.wasm` + `.js` |
+| Web | Chrome 95+, Firefox 100+, Safari 15.2+ | wasm32 | prebuilt `.wasm` + `.js` |
 
 Flutter ≥ 3.38 / Dart ≥ 3.10 (the package uses Dart build hooks).
 
@@ -364,7 +364,36 @@ On the web, models must be fetched as bytes and loaded with `loadModel`
 (`loadModelFile` is unsupported). Host them **on the same origin** as your
 app — the upstream GitHub release files are not served with CORS headers, so
 direct `fetch()` of release URLs will not work. The wasm module is 3.7 MB
-(1.5 MB gzipped) and embeds its ICU data.
+(1.5 MB gzipped) and embeds its ICU data. Native WebAssembly exceptions
+require Chrome 95+, Firefox 100+, or Safari 15.2+.
+
+## Performance & size
+
+Current uncompressed prebuilt artifacts (decimal MB):
+
+| Platform | Artifact sizes |
+|---|---|
+| Android | arm64 4.42 MB; x64 4.69 MB |
+| iOS | device 3.63 MB; simulator arm64 3.66 MB, x64 4.43 MB |
+| macOS | arm64 3.67 MB; x64 4.44 MB |
+| Linux | arm64 4.62 MB; x64 4.91 MB |
+| Windows | x64 4.55 MB |
+| Web | wasm 3.69 MB (1.53 MB gzipped); JS 19,161 bytes |
+
+CI checks every native and Web artifact against a per-file budget with 3%
+headroom (`tool/check_sizes.sh`).
+
+In Flutter, prefer `analyzeAsync` and `alignAllTokensAsync` so native work and
+JSON decoding stay off the UI isolate. Bundle only the model needed initially;
+download alternatives on demand with SHA-256 verification as described in
+[Models](#models).
+
+For Web hosting, serve `.wasm`, `.js`, and same-origin `.bin` models with
+Brotli where available. Use content-hashed asset names with
+`Cache-Control: public, max-age=31536000, immutable`; keep un-hashed entry
+points short-cached. If the module's hashed name differs from
+`mecari_for_dart.js`, pass its URL to `Mecari.create(moduleUrl: ...)` and keep
+the loader's wasm reference in sync with the wasm file name.
 
 ## Apple privacy manifest (required-reason APIs)
 

@@ -3,21 +3,33 @@
 - Added `Mecari.analyzeAsync`, which moves native analysis, JSON decoding,
   token construction, and UTF-16 offset calculation to a background isolate;
   added `alignAllTokens` and `alignAllTokensAsync` for one-call batch furigana
-  alignment. On the web, async variants run synchronously and return completed
-  futures.
+  alignment. A 10,000-character analysis now blocks the native UI isolate by a
+  median of 36 µs instead of 224 ms. On the web, async variants run
+  synchronously and return completed futures.
 - `Mecari.create` now prewarms ICU data (in a background isolate on native
   platforms). Model/aligner changes, model unloading, and engine disposal are
   rejected while async analysis or batch alignment is pending; read-only calls
-  and concurrent async analyses remain available.
-- `MecariAnalysis.dispose` throws
-  `StateError('An async alignment is in progress')` while batch alignment is
-  using that analysis, preventing its native handle from being freed early.
+  and concurrent async analyses remain available. `MecariAnalysis.dispose`
+  rejects disposal while its batch alignment is pending.
+- Loading an uncompressed readings-pitch model from a file now reads directly
+  into an aligned buffer, reducing the measured peak process memory from
+  108,675,072 to 48,513,024 bytes. Batch native alignment of a 330-character
+  analysis takes 134.3 µs, down from 152.7 µs for per-token calls.
 - The Flutter example now analyzes and batch-aligns in the background, lazily
   builds ruby paragraphs, and uses text spans for pitch markers. It bundles
-  only the default model and aligner (30 MiB of assets); native alternative
-  models are SHA-256-checked downloads cached as files, while web alternatives
-  are fetched from the same origin. Android release builds are limited to
-  arm64-v8a and x86_64.
+  only the default model and aligner (30 MiB of assets instead of 105 MiB);
+  native alternative models are SHA-256-checked downloads cached as files,
+  while web alternatives are fetched from the same origin. The release APK is
+  71,326,558 bytes instead of 142,567,733 bytes and contains only arm64-v8a
+  and x86_64.
+- Reduced native binaries by compiling out unused visualization code and the
+  embedded-ICU runfiles fallback: the macOS arm64 dylib is 3,672,360 bytes,
+  down from 3,838,680 bytes. Android ThinLTO further reduces the arm64
+  library from 4,612,184 to 4,419,816 bytes.
+- Web builds now use native WebAssembly exceptions and omit the unused
+  filesystem. JS glue falls from 76,698 to 19,161 bytes and wasm from
+  3,732,289 to 3,691,149 bytes; their combined gzip size falls by 19,891
+  bytes. Web requires Chrome 95+, Firefox 100+, or Safari 15.2+.
 
 ## 0.1.0-dev.5
 

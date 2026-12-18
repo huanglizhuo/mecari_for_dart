@@ -278,6 +278,9 @@ jobs:
       - uses: ./.github/actions/upload-out
         with: {name: web, path: build/out}
 
+      - name: Check Web size budget
+        run: tool/check_sizes.sh web
+
   linux:
     # One matrix leg per target (T23: was one job building both
     # serially). Step-level skipping: a cached leg starts a cheap
@@ -365,6 +368,10 @@ jobs:
         if: steps.gate.outputs.skip != 'true'
         uses: ./.github/actions/upload-out
         with: {name: "${{ matrix.target }}", path: build/out}
+
+      - name: Check size budget
+        if: steps.gate.outputs.skip != 'true'
+        run: tool/check_sizes.sh ${{ matrix.target }}
 
   android:
     # T23: one matrix leg per ABI (was a single job building both
@@ -456,6 +463,10 @@ jobs:
         uses: ./.github/actions/upload-out
         with: {name: "${{ matrix.target }}", path: build/out}
 
+      - name: Check size budget
+        if: steps.gate.outputs.skip != 'true'
+        run: tool/check_sizes.sh ${{ matrix.target }}
+
   windows-build:
     # Cross-compiled with llvm-mingw on Linux (native/scripts/build_windows.sh).
     # Static job (single target); job-level skip like apple.
@@ -520,6 +531,9 @@ jobs:
 
       - uses: ./.github/actions/upload-out
         with: {name: windows-smoke, path: build/cmake-windows-x64/mecari_smoke.exe}
+
+      - name: Check Windows size budget
+        run: tool/check_sizes.sh windows-x64
 
   apple:
     # The xcode-27 image (macOS 27.0.1 arm64) ships Xcode 27.2/27.1/27.0
@@ -632,6 +646,9 @@ jobs:
 
       - uses: ./.github/actions/upload-out
         with: {name: apple, path: build/out}
+
+      - name: Check Apple size budgets
+        run: tool/check_sizes.sh macos-arm64 macos-x64 ios-arm64 ios-sim-arm64 ios-sim-x64
 
   windows-test:
     # First run of the cross-compiled DLL on real Windows: the C smoke
