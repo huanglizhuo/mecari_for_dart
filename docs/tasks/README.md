@@ -36,6 +36,12 @@
 | T29 | P7 | 删除自托管 runner 开关 + 准备 0.1.0-dev.3（版本号、CHANGELOG） | T27, T28 | 发 dev.3，首次验证 OIDC 自动发布 |
 | T30 | P8 | 原生内存优化：关闭无用 visualization + 单模型卸载 | 0.1.0-dev.4 | 长文本内存达标，Native/Web C ABI + 冒烟测试 |
 | T31 | P8 | Dart/Flutter 内存生命周期：unload bindings + example 优化 | T30 | Native/Web unload API、example 单模型与确定性清理 |
+| T32 | P9 | C ABI 性能入口：ICU 预热、批量对齐、文件加载少拷贝 | dev.5 | `mecari_init`、`mecari_analysis_align_all`、LoadModelFile 峰值 −1 份 |
+| T33 | P9 | Dart API：analyzeAsync、alignAllTokens(Async)、ICU 预热 | T32 | 主 isolate 1 万字阻塞 <5 ms |
+| T34 | P9 | Flutter example：后台分析、懒渲染、按需模型、包体 | T33 | assets ≤31 MB、懒构建、APK 缩小 |
+| T35 | P9 | 原生体积：裁不可达代码 + protobuf 瘦身（预算制） | T32 | 输出逐字节一致，dylib ≥ −100 KB |
+| T36 | P9 | 原生 CPU/构建：arm64 nthbit、ThinLTO、wasm EH/FS | T35 | 每项 A/B 数据 + 采纳结论 |
+| T37 | P9 | CI 体积预算 + 文档收尾 | T32–T36 | check_sizes.sh + 实施状态表 |
 | T21 | P8 | 发布后验证：从 pub.dev 安装到新 app，全平台跑通，修 README | T20 | 验证报告 |
 
 发布决定（用户 2026-12-16）：推送 GitHub；版本 `0.1.0-dev.1`；个人 Google 账号发布；不做真机测试，模拟器/本机能测的全测；Linux/Windows 能在 GitHub Actions 构建就纳入。
@@ -64,3 +70,9 @@ docs/tasks/dispatch.sh T03 "验收未通过，见 docs/tasks/reviews/T03-1.md，
 5. 通过 → 本地 commit `feat(Txx): ...`，push 到 origin/main（用户已授权）。
    不通过 → 写 `docs/tasks/reviews/Txx-N.md`（问题 + 期望），返工。
 6. BLOCKED → Claude 评估，必要时修改后续任务文件或追加任务。
+
+P9（性能/体积，来源 `docs/perf-size-recommendations.md`）决定：
+- P1-2（JSON→二进制）不做：`analyzeAsync` 用 `Isolate.run`，解码在后台，结果经 `Isolate.exit` 零拷贝转移，UI 侧不再承担 JSON 成本。
+- 常驻 worker isolate 不做：`Isolate.run` 往返约 70 µs。
+- Web Worker、PGO、`-mcpu` 调优不做。
+- 执行顺序：T32 → T33 → T34 → T35 → T36 → T37，串行（共享 build/out）。
