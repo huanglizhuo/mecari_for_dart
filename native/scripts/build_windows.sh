@@ -58,7 +58,7 @@ OUT_DIR="$ROOT/build/out/$TARGET"
 # unreferenced functions individually (clang COFF only gives separate COMDAT
 # sections to inline/template functions otherwise). The NDK toolchain does
 # the same for Android, which is why the .so is much smaller without it.
-FUNC_SECTIONS="-ffunction-sections -fdata-sections"
+FUNC_SECTIONS="-flto=thin -ffunction-sections -fdata-sections"
 
 # Static runtime + export control for the DLL (see header comment). The smoke
 # exe links directly against the DLL (lld supports PE direct-dll linking).
@@ -73,10 +73,10 @@ FUNC_SECTIONS="-ffunction-sections -fdata-sections"
 # unreferenced code in the DLL; the dllexport'd mecari_* symbols are GC
 # roots, so the export table is unaffected. Same dead-code policy as
 # build_android.sh.
-SHARED_LF="-static -Wl,--exclude-all-symbols -Wl,--allow-multiple-definition -Wl,--gc-sections -Wl,--icf=all"
+SHARED_LF="-flto=thin -static -Wl,--exclude-all-symbols -Wl,--allow-multiple-definition -Wl,--gc-sections -Wl,--icf=all"
 # The smoke exe needs winpthreads statically: mingw maps clock_gettime()
 # (used by mecari_smoke.c) to libwinpthread's clock_gettime64.
-EXE_LF="-static -lwinpthread -Wl,--gc-sections"
+EXE_LF="-flto=thin -static -lwinpthread -Wl,--gc-sections"
 
 # Default parallelism: the machine's core count (nproc on the Linux CI
 # runners, sysctl on macOS hosts).

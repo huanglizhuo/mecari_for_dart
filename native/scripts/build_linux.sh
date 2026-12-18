@@ -119,7 +119,7 @@ for TARGET in "${TARGETS[@]}"; do
       # lld --gc-sections can drop unreferenced code, same dead-code policy
       # as build_android.sh / build_windows.sh (the NDK adds these by
       # default, which is why those .so files are far smaller).
-      SF="-ffunction-sections -fdata-sections"
+      SF="-flto=thin -ffunction-sections -fdata-sections"
       # The exported per-source flags carry no toolchain includes (they are
       # host-specific); re-add this container libc++ 22 for both compile and
       # link, statically for the C++ runtime. The driver default
@@ -133,7 +133,7 @@ for TARGET in "${TARGETS[@]}"; do
       # symbols and therefore GC roots; the version script output is
       # unaffected.
       CF="$SF -nostdinc++ -isystem/opt/llvm/include/c++/v1 -isystem/opt/llvm/include/$MECARI_TRIPLE/c++/v1"
-      LF="-fuse-ld=lld -stdlib=libc++ -static-libstdc++ --rtlib=compiler-rt --unwindlib=none -Wl,--gc-sections -Wl,--icf=all -L$T $T/libc++abi.a $T/libunwind.a"
+      LF="-flto=thin -fuse-ld=lld -stdlib=libc++ -static-libstdc++ --rtlib=compiler-rt --unwindlib=none -Wl,--gc-sections -Wl,--icf=all -L$T $T/libc++abi.a $T/libunwind.a"
       # T23: ccache launcher (see the ccache_env block in build_linux.sh).
       CCACHE_ARGS=""
       if [ "${MECARI_CCACHE:-0}" = "1" ]; then

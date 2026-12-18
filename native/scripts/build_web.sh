@@ -17,7 +17,7 @@ OUT="$ROOT/build/out/web"
 "$ROOT/native/scripts/stage.sh"
 
 # 2. Build the wasm ES module.
-"$ROOT/native/scripts/bazel.sh" build --config=opt //mecari_for_dart:mecari_for_dart_wasm
+"$ROOT/native/scripts/bazel.sh" build --config=opt --copt=-fwasm-exceptions --linkopt=-fwasm-exceptions //mecari_for_dart:mecari_for_dart_wasm
 
 # 3. Copy the artifacts. bazel-out lives in the Docker cache volume and its
 #    files are root-owned, so copy from within the container.

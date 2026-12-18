@@ -66,6 +66,7 @@ absl::Status InvalidArgument(const char* message) {
   return absl::InvalidArgumentError(message);
 }
 
+#ifndef __EMSCRIPTEN__
 // Reads the whole file at `path` into `out` (stdio, no mmap).
 absl::Status ReadFileToString(const char* path, std::string* out) {
   std::FILE* f = std::fopen(path, "rb");
@@ -84,6 +85,7 @@ absl::Status ReadFileToString(const char* path, std::string* out) {
   }
   return absl::Status();
 }
+#endif
 
 // Appends `s` to `out` as a JSON string literal. Escapes `"`, `\`, and C0
 // control characters (\uXXXX); non-ASCII UTF-8 bytes pass through unchanged.
@@ -250,6 +252,7 @@ int32_t mecari_engine_load_model(MecariEngine* engine, const char* model_id,
       error_out);
 }
 
+#ifndef __EMSCRIPTEN__
 int32_t mecari_engine_load_model_file(MecariEngine* engine,
                                       const char* model_id, const char* path,
                                       char** error_out) {
@@ -264,6 +267,7 @@ int32_t mecari_engine_load_model_file(MecariEngine* engine,
   }
   return ToCResult(engine->engine.LoadModelFile(model_id, path), error_out);
 }
+#endif
 
 int32_t mecari_engine_load_pron_aligner(MecariEngine* engine,
                                         const uint8_t* data, size_t size,
@@ -282,6 +286,7 @@ int32_t mecari_engine_load_pron_aligner(MecariEngine* engine,
       error_out);
 }
 
+#ifndef __EMSCRIPTEN__
 int32_t mecari_engine_load_pron_aligner_file(MecariEngine* engine,
                                              const char* path,
                                              char** error_out) {
@@ -298,6 +303,7 @@ int32_t mecari_engine_load_pron_aligner_file(MecariEngine* engine,
       engine, reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(),
       error_out);
 }
+#endif
 
 bool mecari_engine_has_model(const MecariEngine* engine, const char* model_id) {
   return engine != nullptr && model_id != nullptr &&

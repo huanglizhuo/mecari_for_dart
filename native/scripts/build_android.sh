@@ -61,10 +61,11 @@ NDK_BIN="$NDK/toolchains/llvm/prebuilt/$NDK_PREBUILT/bin"
 BUILD_DIR="$ROOT/build/cmake-$TARGET"
 OUT_DIR="$ROOT/build/out/$TARGET"
 
-# 16 KB page alignment (Android 15+), dead-section GC, static-archive symbol
+# ThinLTO, 16 KB page alignment (Android 15+), dead-section GC, static-archive symbol
 # hiding (libc++/libc++abi from ANDROID_STL=c++_static stay local), version
 # script: only mecari_* is exported.
-LINK_COMMON="-Wl,-z,max-page-size=16384 -Wl,--gc-sections -Wl,--exclude-libs,ALL"
+LTO_FLAG="-flto=thin"
+LINK_COMMON="$LTO_FLAG -Wl,-z,max-page-size=16384 -Wl,--gc-sections -Wl,--exclude-libs,ALL"
 SHARED_LF="$LINK_COMMON -Wl,--icf=all -Wl,--version-script=$ROOT/build/export/mecari_exports.map"
 
 # Default parallelism: the machine's core count (nproc on the Linux CI
@@ -100,6 +101,8 @@ cmake -S "$ROOT/build/export" -B "$BUILD_DIR" -G Ninja \
   -DANDROID_ABI="$ABI" \
   -DANDROID_PLATFORM="$PLATFORM" \
   -DANDROID_STL=c++_static \
+  -DCMAKE_C_FLAGS="$LTO_FLAG" \
+  -DCMAKE_CXX_FLAGS="$LTO_FLAG" \
   -DCMAKE_SHARED_LINKER_FLAGS="$SHARED_LF" \
   -DCMAKE_EXE_LINKER_FLAGS="$LINK_COMMON" \
   $CCACHE_ARGS
