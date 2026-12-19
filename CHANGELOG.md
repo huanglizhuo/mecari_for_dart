@@ -1,4 +1,31 @@
-## Unreleased
+## 0.1.0
+
+First stable release. The public API is now a single Future-based surface:
+every load, unload, and analysis call is queued automatically, and analysis
+results are plain Dart values.
+
+### Breaking changes
+
+| Before (`0.1.0-dev.6`) | Now |
+|---|---|
+| `loadModel` (sync), `loadModelAsync` | `await loadModel(model, bytes)` |
+| `loadModelFile` (sync), `loadModelFileAsync` | `await loadModelFile(model, path)` |
+| `loadPronAligner`, `loadPronAlignerFile` (sync) | `await loadPronAligner(bytes)`, `await loadPronAlignerFile(path)` |
+| `unloadModel(model)` → `bool` | `await unloadModel(model)` → `Future<bool>` |
+| `loadModelById`, `unloadModelById` | removed (use the `MecariModel` enum) |
+| `analyze(text, model:)` (sync) and `analyzeAsync` | `await analyze(text, model:, furigana: false, furiganaOptions:)` |
+| `alignToken(analysis, i)`, `alignAllTokens`, `alignAllTokensAsync` | `analyze(..., furigana: true)`; read `MecariToken.furigana` (`null` if not aligned) |
+| `MecariAnalysis.dispose()` | removed; analyses hold no native memory |
+| `MecariToken.normByteBegin/End`, `origByteBegin/End` | removed; use the UTF-16 `start`/`end` |
+| `StateError` while async work was pending | calls are queued; only use after `dispose()` throws `StateError('Mecari has been disposed')` |
+| `dispose()` threw while async work was pending | `dispose()` is immediate and idempotent; queued work still finishes |
+
+Unchanged and still synchronous: `align`, `toKatakana`, `splitMoras`,
+`countMoras`, `isSpecialPronunciation`, `isForeignScript`, `hasModel`,
+`hasPronAligner`, `upstreamRevision`. `analyze(furigana: true)` without a
+loaded aligner throws `StateError('Pron aligner is not loaded')`.
+
+### Changes
 
 - Upgraded the bundled upstream engine to google/mecari `00416d6d` (tag
   [`models-20261217`](https://github.com/google/mecari/releases/tag/models-20261217)).
@@ -6,9 +33,43 @@
   corrupted/archaic UniDic entries (よふ/こふ/ろふ) and erroneous Mozc readings
   are excluded, pitch-accent shifting across consecutive invalid moras
   (ん/ー/っ) is fixed, and counter-suffix (助数詞) and number-reading rules
-  follow the new upstream data.
-  The model download URL and SHA-256 hashes changed to the new release; models
-  from `models-20261212` are no longer the pinned default.
+  follow the new upstream data. The model download URL and SHA-256 hashes
+  changed to the new release; models from `models-20261212` are no longer the
+  pinned default.
+- New `MecariModel.url`, `pronAlignerUrl` and `modelsReleaseTag` give the
+  download URL of every model file.
+- Concurrent calls on one engine no longer throw: they run in call order
+  through one serial queue, in a background isolate on native platforms.
+- C ABI version 1 → 2 (`mecari_analysis_align_token` removed; per-token
+  furigana is computed inside `analyze`). Prebuilt libraries of every platform
+  were rebuilt.
+- CI builds only the web version of the example app and tests the minimum
+  Dart SDK (3.10.0) alongside the current one; `environment.sdk` stays
+  `^3.10.0`.
+- Slimmer implementation (`lib/` shrank from 2620 to 2048 lines).
+- README trimmed, with Simplified Chinese (`README.zh.md`) and Japanese
+  (`README.ja.md`) translations.
+
+### Highlights since 0.1.0-dev.1
+
+- Prebuilt, SHA-256-verified libraries for Android, iOS, macOS, Linux,
+  Windows, and Web, with no CocoaPods/SPM/Gradle configuration.
+- Everything runs in a background isolate on native platforms, so the UI
+  isolate stays responsive (a 10,000-character analysis blocks it for a median
+  of 36 µs).
+- Much lower memory: a retained 10,000-character analysis shrank from ~120 MiB
+  to ~1.3 MiB, direct aligned-buffer model loading cut peak process memory
+  from ~108 MB to ~48 MB, and `unloadModel` frees a single model.
+- Smaller binaries: the macOS arm64 dylib is 3.67 MB (was 4.6 MB), the web JS
+  glue 19 KB (was 77 KB); Android ships ThinLTO and identical code folding.
+- Web support through `dart run mecari_for_dart:setup_web`, with native
+  WebAssembly exceptions (Chrome 95+, Firefox 100+, Safari 15.2+).
+- `MecariToken.start`/`end` UTF-16 offsets that work after normalization and
+  with emoji, plus documented handling of special-pronunciation markers and
+  foreign-script readings.
+- Example app (also the live web demo) with furigana and pitch-accent
+  rendering on all six platforms; the release APK is 71 MB instead of 143 MB.
+- Automatic publishing to pub.dev from GitHub Actions.
 
 ## 0.1.0-dev.6
 
