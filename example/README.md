@@ -9,7 +9,8 @@ mode, equivalences, pauses, pitch accents) and plain-text copy.
 
 **Live demo:** https://huanglizhuo.github.io/mecari_for_dart/ — this app
 built by `example/tool/build_pages.sh --base-href /mecari_for_dart/` and
-deployed to GitHub Pages from `main` by CI.
+deployed to GitHub Pages from `main` by CI (CI builds only the web
+version; the other platforms are built locally, see Setup).
 
 ## Setup
 

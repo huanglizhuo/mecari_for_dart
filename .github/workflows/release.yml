@@ -6,8 +6,7 @@
 # the product caches main's CI run wrote provide every target whose
 # native key still matches, only misses are built in this run (a full
 # Apple hit requests no macOS runner at all; the dart job still gates
-# the release) — and examples: false (the example jobs ran on main
-# before tagging, see RELEASING.md). This workflow validates the tag,
+# the release). This workflow validates the tag,
 # gathers the products into build/out via
 # .github/actions/native-products (the product cache, falling back to
 # this run's artifacts), packages them with tool/package_release.sh,
@@ -87,8 +86,6 @@ jobs:
       # the native key still matches; misses are built here and handed
       # over as artifacts. The dart job still runs as the release gate.
       full: false
-      # The example jobs ran on main before tagging (RELEASING.md).
-      examples: false
 
   release:
     needs: build

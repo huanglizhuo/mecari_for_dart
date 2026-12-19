@@ -3,8 +3,7 @@
 # T23: only rebuild what actually changed. `plan` computes the
 # native/export cache keys (native/scripts/ci_keys.sh), probes the
 # product caches (lookup-only), and decides `full` (dispatch/
-# workflow_call input), example_changed (git diff) and (T24) the
-# `examples` input. The build jobs skip when their products are cached
+# workflow_call input). The build jobs skip when their products are cached
 # and the run is not full: linux/android are matrix jobs that skip at
 # the STEP level (a cached leg costs one cheap ubuntu runner for the
 # gate step), while apple and windows-build are static jobs with a
@@ -30,12 +29,16 @@
 # on refs/heads/main — under workflow_call github.event_name is the
 # CALLER's event (push for tag releases), so the old event_name guard
 # never fired there. cache-prune afterwards keeps one entry per rolling
-# family and deletes non-main-ref and retired flutter-* entries.
+# family and deletes non-main-ref and retired flutter-*/gradle-* entries.
 #
 # Toolchain pins live in native/toolchains.env; build/test logic in
 # native/scripts/*.sh and tool/*.sh; Bazel runs on the Docker named
 # volume (its sandbox breaks on bind mounts through the macOS Docker
 # FUSE layer — native/scripts/bazel_cache.sh shuttles it).
+#
+# T40: the example app supports every platform but CI only builds its
+# web version (the pages job); there are no example-* native builds.
+# The dart job also runs a minimum-SDK leg (native tests only).
 #
 # Artifacts: export, web, apple, android-arm64, android-x64,
 # linux-arm64, linux-x64, windows-x64, windows-smoke. pages deploys
@@ -55,20 +58,12 @@ on:
         description: 'Rebuild every native target even when product caches hit'
         type: boolean
         default: false
-      examples:
-        description: 'Run the example jobs (linux/web, APK, macOS/iOS)'
-        type: boolean
-        default: true
   workflow_call:
     inputs:
       full:
         description: 'Rebuild every native target even when product caches hit'
         type: boolean
         default: false
-      examples:
-        description: 'Run the example jobs (release.yml passes false)'
-        type: boolean
-        default: true
     # T24: release.yml re-fetches the products itself and needs the keys.
     outputs:
       native_key:
@@ -95,10 +90,6 @@ jobs:
       full: ${{ inputs.full == true }}
       native_key: ${{ steps.keys.outputs.native_key }}
       export_key: ${{ steps.keys.outputs.export_key }}
-      # PRs have no inputs context (null == false in expressions), so
-      # the default-true needs the event_name guard.
-      examples: ${{ github.event_name == 'pull_request' || inputs.examples == true }}
-      example_changed: ${{ steps.changes.outputs.example_changed }}
       export_hit: ${{ steps.probe_export.outputs.cache-hit }}
       apple_hit: ${{ steps.apple.outputs.apple_hit }}
       macos-arm64_hit: ${{ steps.probe_macos_arm64.outputs.cache-hit }}
@@ -112,42 +103,12 @@ jobs:
       linux-x64_hit: ${{ steps.probe_linux_x64.outputs.cache-hit }}
       windows-x64_hit: ${{ steps.probe_windows_x64.outputs.cache-hit }}
     steps:
-      # Full history: github.event.before can be further back than HEAD^.
       # No submodules: the keys use the gitlink sha from the tree.
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
 
       - name: Compute the native/export cache keys
         id: keys
         run: native/scripts/ci_keys.sh >> "$GITHUB_OUTPUT"
-
-      - name: Determine whether example/ changed
-        id: changes
-        env:
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT" = pull_request ]; then
-            base="$BASE"
-          else
-            base="$BEFORE"
-          fi
-          # No base (schedule/dispatch/workflow_call), or an all-zero or
-          # unreachable before-sha: treat everything as changed.
-          if [ -z "$base" ] ||
-             [ "$base" = "0000000000000000000000000000000000000000" ] ||
-             ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            echo "example_changed=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ -n "$(git diff --name-only "$base" "$GITHUB_SHA" -- example)" ]; then
-            echo "example_changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "example_changed=false" >> "$GITHUB_OUTPUT"
-          fi
 
       # Lookup-only probes; a PR run sees the default branch's entries.
       - id: probe_export
@@ -716,8 +677,19 @@ jobs:
     # T23: runs on ubuntu-24.04 — the VM tests run against the restored
     # linux-x64 library (the build hook resolves the host platform), the
     # Chrome web tests (dart2js + dart2wasm) against the web products.
+    # T40: a second leg runs the VM tests on the minimum supported Dart
+    # SDK (pubspec environment.sdk lower bound; pubspec.lock is
+    # gitignored, so pub resolves versions that fit that SDK). Web
+    # products, web tests and --fatal-infos lints run on the main SDK only.
     needs: [plan, export, linux]
     if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: main
+          - leg: min
+            sdk: 3.10.0
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -730,6 +702,7 @@ jobs:
           native-key: ${{ needs.plan.outputs.native_key }}
 
       - uses: ./.github/actions/native-products
+        if: matrix.leg == 'main'
         with:
           web: true
           export-key: ${{ needs.plan.outputs.export_key }}
@@ -740,7 +713,7 @@ jobs:
 
       - uses: dart-lang/setup-dart@v1
         with:
-          sdk: ${{ env.MECARI_DART_SDK }}
+          sdk: ${{ matrix.sdk || env.MECARI_DART_SDK }}
 
       - name: Cache pub cache
         uses: actions/cache@v4
@@ -758,202 +731,8 @@ jobs:
         run: dart test
 
       - name: Web tests (dart2js + dart2wasm in Chrome)
+        if: matrix.leg == 'main'
         run: tool/test_web.sh
-
-  example-linux:
-    # T23: the example's linux + web builds moved off the Apple image to
-    # ubuntu (E.4). Needs the linux-x64 products (the build hook for
-    # `dart run` in prepare_web.sh, the app link) and the web products.
-    # T24: skipped when examples is false (release runs).
-    needs: [plan, export, linux]
-    if: ${{ !failure() && !cancelled() && needs.plan.outputs.examples == 'true' }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: ./.github/actions/toolchain-env
-
-      - uses: ./.github/actions/native-products
-        with:
-          target: linux-x64
-          native-key: ${{ needs.plan.outputs.native_key }}
-
-      - uses: ./.github/actions/native-products
-        with:
-          web: true
-          export-key: ${{ needs.plan.outputs.export_key }}
-
-      - name: Install Linux desktop build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev liblzma-dev libstdc++-13-dev
-
-      - name: Cache pub cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pub-cache
-          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'example/pubspec.lock') }}
-
-      # T24: cache: false — the SDK download is as fast as restoring
-      # the ~2 GB entry; those entries ate 3.7 GB of the quota.
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.MECARI_FLUTTER_VERSION }}
-          cache: false
-
-      - name: flutter pub get
-        working-directory: example
-        run: flutter pub get
-
-      - name: flutter build linux
-        working-directory: example
-        run: flutter build linux
-
-      - name: Install web assets (example/web)
-        working-directory: example
-        run: tool/prepare_web.sh
-
-      - name: flutter build web
-        working-directory: example
-        run: flutter build web
-
-  example-android:
-    # T23: the example APK build moved off the Apple image to ubuntu
-    # (E.4), with the JDK (temurin 17) and a Gradle cache. T24: skipped
-    # when examples is false (release runs).
-    needs: [plan, android]
-    if: ${{ !failure() && !cancelled() && needs.plan.outputs.examples == 'true' }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: ./.github/actions/toolchain-env
-
-      - uses: ./.github/actions/native-products
-        with:
-          target: android-arm64
-          native-key: ${{ needs.plan.outputs.native_key }}
-
-      - uses: ./.github/actions/native-products
-        with:
-          target: android-x64
-          native-key: ${{ needs.plan.outputs.native_key }}
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Cache Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('example/android/**/*.gradle*', 'example/android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-${{ runner.os }}-
-
-      - name: Cache pub cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pub-cache
-          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'example/pubspec.lock') }}
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.MECARI_FLUTTER_VERSION }}
-          cache: false
-
-      - name: flutter pub get
-        working-directory: example
-        run: flutter pub get
-
-      - name: flutter build apk
-        working-directory: example
-        run: flutter build apk --target-platform android-arm64,android-x64
-
-  example-apple:
-    # T23: only flutter build macos + ios --simulator remain on the Apple
-    # image (the web build moved to example-linux, the APK to
-    # example-android). Runs only when the Apple products were rebuilt
-    # in this run, example/ changed, or the run is full (T24: plus the
-    # examples input) — otherwise it is skipped and no macOS runner is
-    # requested.
-    needs: [plan, apple]
-    if: ${{ !failure() && !cancelled() && needs.plan.outputs.examples == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.apple_hit != 'true' || needs.plan.outputs.example_changed == 'true') }}
-    runs-on: xcode-27
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: ./.github/actions/toolchain-env
-
-      # flutter build macos (release) is universal, and flutter build ios
-      # --simulator may be too: the build hook resolves both architectures,
-      # so restore all four macOS/simulator products. The `apple` artifact
-      # (one artifact, all five targets) is the fallback for each.
-      - uses: ./.github/actions/native-products
-        with:
-          target: macos-arm64
-          artifact: apple
-          native-key: ${{ needs.plan.outputs.native_key }}
-
-      - uses: ./.github/actions/native-products
-        with:
-          target: macos-x64
-          artifact: apple
-          native-key: ${{ needs.plan.outputs.native_key }}
-
-      - uses: ./.github/actions/native-products
-        with:
-          target: ios-sim-arm64
-          artifact: apple
-          native-key: ${{ needs.plan.outputs.native_key }}
-
-      - uses: ./.github/actions/native-products
-        with:
-          target: ios-sim-x64
-          artifact: apple
-          native-key: ${{ needs.plan.outputs.native_key }}
-
-      - name: Cache pub cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pub-cache
-          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'example/pubspec.lock') }}
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.MECARI_FLUTTER_VERSION }}
-          cache: false
-
-      - name: Select Xcode ${{ env.MECARI_XCODE_VERSION }}
-        run: |
-          sudo xcode-select -s "/Applications/Xcode_${MECARI_XCODE_VERSION}.app"
-          xcodebuild -version
-
-      - name: flutter pub get
-        working-directory: example
-        run: flutter pub get
-
-      - name: flutter analyze
-        working-directory: example
-        run: flutter analyze
-
-      - uses: ./.github/actions/models
-        with:
-          key-hash: ${{ hashFiles('tool/download_models.sh') }}
-
-      - name: Fetch model assets (assets/models)
-        working-directory: example
-        run: tool/fetch_models.sh
-
-      - name: flutter build macos
-        working-directory: example
-        run: flutter build macos
-
-      - name: flutter build ios --simulator
-        working-directory: example
-        run: flutter build ios --simulator --no-codesign
 
   pages:
     # T22: deploy the example web build to GitHub Pages after the builds
@@ -1023,7 +802,7 @@ jobs:
     # ("No artifacts named github-pages"), three runs in a row.
     needs: pages
     # Explicit: the default success() also fails on skipped ancestors
-    # (export/example jobs skipped on cache hits), which skipped this job.
+    # (export job skipped on cache hits), which skipped this job.
     if: ${{ !cancelled() && needs.pages.result == 'success' }}
     runs-on: ubuntu-24.04
     # Job-level permissions replace the workflow-level `contents: read`
@@ -1045,9 +824,9 @@ jobs:
 
   cache-prune:
     # T24: rolling keys (one entry per run), non-main-ref saves and the
-    # retired flutter-* entries (3.7 GB) would grow the 10 GB quota
+    # retired flutter-*/gradle-* entries (3.7 GB) would grow the 10 GB quota
     # until the LRU evicts the product entries. Main ref only.
-    needs: [export, linux, android, windows-build, apple, windows-test, dart, example-linux, example-android, example-apple, pages]
+    needs: [export, linux, android, windows-build, apple, windows-test, dart, pages]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     permissions:
@@ -1059,16 +838,17 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # Delete every non-main-ref and retired flutter-* entry, and
+          # Delete every non-main-ref and retired flutter-*/gradle-* entry, and
           # all but the newest of each rolling family (the families
           # mirror the save keys).
           gh cache list --limit 1000 --json id,key,ref,createdAt \
             | jq -r --argjson families '["ccache-linux-arm64-", "ccache-linux-x64-",
                 "ccache-android-arm64-", "ccache-android-x64-", "ccache-windows-x64-",
-                "ccache-apple-", "bazel-", "gradle-"]' '
+                "ccache-apple-", "bazel-"]' '
                 sort_by(.createdAt) as $sorted
                 | ([ $sorted[] | select(.ref != "refs/heads/main"
-                     or (.key | startswith("flutter-"))) ]
+                     or (.key | startswith("flutter-"))
+                     or (.key | startswith("gradle-"))) ]
                    + [ $families[] as $f
                        | [ $sorted[] | select(.ref == "refs/heads/main"
                            and (.key | startswith($f))) ] | .[:-1][] ])

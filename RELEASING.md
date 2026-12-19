@@ -70,8 +70,9 @@ on `main` with **full** checked: Actions → ci → Run workflow → branch
 exercised: every native product cache entry for this native key is now
 in place (all 10 targets plus the export/web products, written on
 `main` where the tag run below can read them — with all five Apple
-entries present, later runs request no macOS runner at all), and every
-example build (linux/web, APK, macOS/iOS) passed.
+entries present, later runs request no macOS runner at all), the `dart`
+job passed on the main and the minimum Dart SDK, and the `pages` job
+built the example's web version (CI builds no other example platform).
 
 ### 3. Optional: release rehearsal (dry run)
 
@@ -102,10 +103,10 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`, which:
 
 - validates that the tag (without `v`) equals both the `pubspec.yaml`
   version and the `packageVersion` constant,
-- runs the build via `ci.yml` (`workflow_call` with `full: false` and
-  `examples: false`): every target whose product cache (written by
-  step 2) still matches the tag's native key is restored from the cache
-  — the tag run only rebuilds the targets that missed, in this run,
+- runs the build via `ci.yml` (`workflow_call` with `full: false`): every
+  target whose product cache (written by step 2) still matches the tag's
+  native key is restored from the cache — the tag run only rebuilds the
+  targets that missed, in this run,
   handing them over as artifacts (a full Apple hit requests no macOS
   runner, so the release never queues for one). The `dart` job still
   runs in full as the release gate,
