@@ -373,10 +373,10 @@ Current uncompressed prebuilt artifacts (decimal MB):
 
 | Platform | Artifact sizes |
 |---|---|
-| Android | arm64 4.42 MB; x64 4.69 MB |
-| iOS | device 3.63 MB; simulator arm64 3.66 MB, x64 4.43 MB |
-| macOS | arm64 3.67 MB; x64 4.44 MB |
-| Linux | arm64 4.62 MB; x64 4.91 MB |
+| Android | arm64 4.41 MB; x64 4.69 MB |
+| iOS | device 3.63 MB; simulator arm64 3.64 MB, x64 3.71 MB |
+| macOS | arm64 3.67 MB; x64 3.72 MB |
+| Linux | arm64 4.62 MB; x64 4.78 MB |
 | Windows | x64 4.55 MB |
 | Web | wasm 3.69 MB (1.53 MB gzipped); JS 19,161 bytes |
 

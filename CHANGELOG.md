@@ -1,4 +1,4 @@
-## Unreleased
+## 0.1.0-dev.6
 
 - Added `Mecari.analyzeAsync`, which moves native analysis, JSON decoding,
   token construction, and UTF-16 offset calculation to a background isolate;

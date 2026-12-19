@@ -10,7 +10,7 @@ const String releaseRepo = 'huanglizhuo/mecari_for_dart';
 
 /// Package version, kept in sync with `pubspec.yaml` by the release flow
 /// (T14, see docs/tasks/T14.md).
-const String packageVersion = '0.1.0-dev.5';
+const String packageVersion = '0.1.0-dev.6';
 
 /// URL of the release asset [assetFileName] on the GitHub release for
 /// [packageVersion].
