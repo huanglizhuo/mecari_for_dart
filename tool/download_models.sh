@@ -1,5 +1,5 @@
 #!/bin/bash
-# Download the mecari models from GitHub release tag models-20261212.
+# Download the mecari models from GitHub release tag models-20261217.
 #
 # Usage: tool/download_models.sh [dest_dir]
 #   dest_dir  destination directory, defaults to .cache/models
@@ -9,7 +9,7 @@
 # with `sha256sum -c` (or `shasum -a 256 -c`); any mismatch exits non-zero.
 set -euo pipefail
 
-MODELS_TAG=models-20261212
+MODELS_TAG=models-20261217
 BASE_URL="https://github.com/google/mecari/releases/download/${MODELS_TAG}"
 DEST="${1:-.cache/models}"
 
@@ -79,7 +79,7 @@ done < "$DEST/SHA256SUMS.txt" | (cd "$DEST" && check_sums)
 # uncompressed file-loading path. It is derived from the verified .bin.xz and
 # intentionally is not added to SHA256SUMS.txt.
 SMOKE_MODEL=mecari_readings.bin
-SMOKE_MODEL_SIZE=17265192
+SMOKE_MODEL_SIZE=17234280
 
 # Decompresses "$1" (.bin.xz) to "$2": prefers the xz CLI, falls back to
 # python3's stdlib lzma module when xz is not installed (Windows Git Bash).

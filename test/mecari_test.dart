@@ -130,7 +130,7 @@ void main() {
     });
 
     test('upstreamRevision is the pinned google/mecari sha', () {
-      expect(mecari.upstreamRevision, startsWith('994d38ee'));
+      expect(mecari.upstreamRevision, startsWith('00416d6d'));
     });
 
     test('analyze without a loaded model throws MecariException', () async {

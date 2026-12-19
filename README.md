@@ -10,8 +10,8 @@ kanji-to-pronunciation alignment for furigana (ruby) rendering.
 
 This is an **unofficial** community package. It is not affiliated with
 Google, and it is not an official Google product. It wraps native builds of
-the upstream engine at revision `994d38ee` (tag
-[`models-20261212`](https://github.com/google/mecari/releases/tag/models-20261212)).
+the upstream engine at revision `00416d6d` (tag
+[`models-20261217`](https://github.com/google/mecari/releases/tag/models-20261217)).
 
 ## Platforms
 
@@ -75,7 +75,7 @@ target names and build scripts are documented in `native/scripts/`
 ## Models
 
 Mecari needs at least one model. The models are data files from the upstream
-[models-20261212 release](https://github.com/google/mecari/releases/tag/models-20261212)
+[models-20261217 release](https://github.com/google/mecari/releases/tag/models-20261217)
 (license: Apache-2.0, same as upstream; the training data itself is not
 open-source, the trained models are). Download only the files you need:
 

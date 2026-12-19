@@ -163,8 +163,8 @@ int main(int argc, char** argv) {
   check(1, "mecari_init can be called repeatedly");
   check(mecari_api_version() == 1, "mecari_api_version() == 1");
   const char* rev = mecari_upstream_revision();
-  check(rev != NULL && strncmp(rev, "994d38ee", 8) == 0,
-        "mecari_upstream_revision() starts with 994d38ee");
+  check(rev != NULL && strncmp(rev, "00416d6d", 8) == 0,
+        "mecari_upstream_revision() starts with 00416d6d");
 
   MecariEngine* engine = mecari_engine_new();
 

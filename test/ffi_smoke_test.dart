@@ -15,6 +15,6 @@ void main() {
         .mecari_upstream_revision()
         .cast<Utf8>()
         .toDartString();
-    expect(revision, startsWith('994d38ee'));
+    expect(revision, startsWith('00416d6d'));
   });
 }

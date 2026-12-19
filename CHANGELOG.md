@@ -1,3 +1,15 @@
+## Unreleased
+
+- Upgraded the bundled upstream engine to google/mecari `00416d6d` (tag
+  [`models-20261217`](https://github.com/google/mecari/releases/tag/models-20261217)).
+  User-visible changes: the Tenji model preserves「いう」(言う/云う/いう),
+  corrupted/archaic UniDic entries (よふ/こふ/ろふ) and erroneous Mozc readings
+  are excluded, pitch-accent shifting across consecutive invalid moras
+  (ん/ー/っ) is fixed, and counter-suffix (助数詞) and number-reading rules
+  follow the new upstream data.
+  The model download URL and SHA-256 hashes changed to the new release; models
+  from `models-20261212` are no longer the pinned default.
+
 ## 0.1.0-dev.6
 
 - Added `Mecari.analyzeAsync`, which moves native analysis, JSON decoding,

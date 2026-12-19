@@ -104,7 +104,7 @@ const main = async () => {
   check(true, 'mecari_init can be called repeatedly');
   check(mod._mecari_api_version() === 1, 'mecari_api_version() == 1');
   const rev = mod.UTF8ToString(mod._mecari_upstream_revision()); // static, do not free
-  check(rev.startsWith('994d38ee'), 'mecari_upstream_revision() starts with 994d38ee');
+  check(rev.startsWith('00416d6d'), 'mecari_upstream_revision() starts with 00416d6d');
 
   const engine = mod._mecari_engine_new();
   const analysisSlot = allocSlot();

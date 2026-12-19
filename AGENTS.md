@@ -8,7 +8,7 @@ You are executing exactly ONE task file from `docs/tasks/`. Stay inside its scop
 
 ## Hard rules
 
-1. **Never modify `third_party/mecari/`** (git submodule pinned to `994d38ee`, tag `models-20261212`). Upstream changes go through the staging overlay (`native/scripts/stage.sh`) or patch files under `native/patches/`.
+1. **Never modify `third_party/mecari/`** (git submodule pinned to `00416d6d`, tag `models-20261217`). Upstream changes go through the staging overlay (`native/scripts/stage.sh`) or patch files under `native/patches/`.
 2. **No git commit, push, tag, branch, or GitHub release.** The reviewer commits after acceptance.
 3. **No destructive commands outside `build/`, `.cache/`, `example/build/`.** No `sudo`. No global installs (brew/npm -g/pip) unless the task file explicitly allows it; if something is missing, stop and report.
 4. **Minimal code.** No speculative abstractions, no extra dependencies beyond those the task names. Prefer stdlib. Every new dependency must be justified in the report.
@@ -46,7 +46,7 @@ At the end write `docs/tasks/reports/<TASK_ID>.md`:
 - Gloop header `gloop/enforce_gloop_support.h` hard-errors on non-Linux / Android / libc++<22 / glibc<2.39. Upstream skips this for emscripten via `ci/gloop_emscripten.patch`.
 - Build-time codegen (char tables, semiotic data, marisa tries, flatbuffers headers, ICU data slice) runs Linux host tools → codegen only inside Docker.
 - High-level engine to wrap: `mecari::web_demo::MecariWebDemoEngine` in `third_party/mecari/mecari/web_demo/mecari_web_demo_core.h`. ICU data init: `mecari::web_demo::EnsureIcuDataInitialized()` in `wasm_icu_init.h` (embeds xz ICU data slice; works on any platform when built with `-DMECARI_EMBED_WASM_ICU_DATA=1`).
-- Models: GitHub release `models-20261212` of google/mecari. Model ids = file stem: `mecari_readings`, `mecari_readings_pitch`, `mecari_prons`, `mecari_prons_pitch`, `mecari_tenji` (`.bin.xz`), plus `mecari_pron_aligner.bin`. Local copy: `.cache/models/` (via `tool/download_models.sh`).
+- Models: GitHub release `models-20261217` of google/mecari. Model ids = file stem: `mecari_readings`, `mecari_readings_pitch`, `mecari_prons`, `mecari_prons_pitch`, `mecari_tenji` (`.bin.xz`), plus `mecari_pron_aligner.bin`. Local copy: `.cache/models/` (via `tool/download_models.sh`).
 
 ## Golden expectations (from upstream README / CI)
 

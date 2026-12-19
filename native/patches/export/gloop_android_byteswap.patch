@@ -3,8 +3,8 @@
 @@ -273,7 +273,10 @@
  #define bswap_64(x) OSSwapInt64(x)
  
--#elif defined(__GLIBC__) || defined(__MUSL__)
-+#elif defined(__GLIBC__) || defined(__MUSL__) || defined(__ANDROID__)
+-#elif defined(__GLIBC__) || defined(__MUSL__) || defined(__LLVM_LIBC__)
++#elif defined(__GLIBC__) || defined(__MUSL__) || defined(__LLVM_LIBC__) || defined(__ANDROID__)
 +// mecari_for_dart (T08): bionic also provides <byteswap.h>. Without this
 +// the generic fallback below redefines bswap_16/32/64 as static functions,
 +// which breaks any TU that included <byteswap.h> (macros) earlier.

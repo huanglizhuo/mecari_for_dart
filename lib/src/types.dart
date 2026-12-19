@@ -8,7 +8,7 @@ library;
 /// The Mecari models that a `Mecari` engine can load.
 ///
 /// Model ids equal the file stem of the model files from the
-/// `models-20261212` release of google/mecari.
+/// `models-20261217` release of google/mecari.
 enum MecariModel {
   /// Hiragana readings (`mecari_readings`).
   readings('mecari_readings'),

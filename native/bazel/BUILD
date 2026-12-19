@@ -13,8 +13,8 @@ config_setting(
     values = {"define": "mecari_web_demo_no_visualizations=true"},
 )
 
-# google/mecari submodule commit (tag models-20261212).
-UPSTREAM_REVISION = "994d38eee2924335db26acabe0be9809ee539ede"
+# google/mecari submodule commit (tag models-20261217).
+UPSTREAM_REVISION = "00416d6d72baf77b68d848cb88bb68dd93cab6fe"
 
 cc_library(
     name = "mecari_c_api",

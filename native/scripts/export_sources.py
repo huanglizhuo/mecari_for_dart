@@ -333,9 +333,16 @@ def main():
         }
         prev = by_source.get(src)
         if prev is not None:
-            if (prev["defines"], prev["includes"], prev["options"]) != \
-                    (rec["defines"], rec["includes"], rec["options"]):
+            # Same source reached through several targets (protobuf 37:
+            # micro_string.cc is in both :micro_string and :protobuf_lite):
+            # each target's own _virtual_includes dir (merged) and -W* flags differ.
+            def sem(r):
+                return (r["defines"],
+                        {i for i in r["includes"] if "_virtual_includes" not in i[1]},
+                        [o for o in r["options"] if not o.startswith("-W")])
+            if sem(prev) != sem(rec):
                 fail("conflicting compile flags for %s" % src)
+            prev["includes"] += [i for i in rec["includes"] if i not in prev["includes"]]
             prev["inputs"] = list(set(prev["inputs"]) | set(rec["inputs"]))
             prev["targets"] |= rec["targets"]
         else:
