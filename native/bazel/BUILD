@@ -80,7 +80,6 @@ MECARI_WASM_EXPORTS = ",".join([
     "_mecari_engine_analyze",
     "_mecari_analysis_free",
     "_mecari_analysis_to_json",
-    "_mecari_analysis_align_token",
     "_mecari_analysis_align_all",
     "_mecari_engine_align",
     "_mecari_to_katakana",

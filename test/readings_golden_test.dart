@@ -43,7 +43,7 @@ void main() {
     await loadModelFromSource(mecari, MecariModel.readings);
     diffs = [
       for (var i = 0; i < sentences.length; i++)
-        _compare(mecari, sentences[i], golden[i]),
+        await _compare(mecari, sentences[i], golden[i]),
     ];
   });
 
@@ -164,13 +164,13 @@ _GoldenToken _parseGoldenToken(String item) {
 
 /// Analyzes [sentence] with [mecari] (readings model) and compares it
 /// with [golden] under the rules of this test.
-_SentenceDiff _compare(
+Future<_SentenceDiff> _compare(
   Mecari mecari,
   String sentence,
   List<_GoldenToken> golden,
-) {
-  final analysis = mecari.analyze(sentence, model: MecariModel.readings);
-  try {
+) async {
+  final analysis = await mecari.analyze(sentence, model: MecariModel.readings);
+  {
     expectTokenPositions(analysis);
     final tokens = analysis.tokens;
     final surfaces = [for (final token in tokens) token.surface];
@@ -208,8 +208,6 @@ _SentenceDiff _compare(
       );
     }
     return _SentenceDiff(readings: readings);
-  } finally {
-    analysis.dispose();
   }
 }
 

@@ -17,23 +17,25 @@ typedef _TokenResult = ({
   int end,
 });
 
-List<_TokenResult> _results(Mecari mecari, List<String> sentences) {
+Future<List<_TokenResult>> _results(
+  Mecari mecari,
+  List<String> sentences,
+) async {
   final results = <_TokenResult>[];
   for (final sentence in sentences) {
-    final analysis = mecari.analyze(sentence, model: MecariModel.readings);
-    try {
-      results.addAll([
-        for (final token in analysis.tokens)
-          (
-            surface: token.surface,
-            pronunciation: token.pronunciation,
-            start: token.start,
-            end: token.end,
-          ),
-      ]);
-    } finally {
-      analysis.dispose();
-    }
+    final analysis = await mecari.analyze(
+      sentence,
+      model: MecariModel.readings,
+    );
+    results.addAll([
+      for (final token in analysis.tokens)
+        (
+          surface: token.surface,
+          pronunciation: token.pronunciation,
+          start: token.start,
+          end: token.end,
+        ),
+    ]);
   }
   return results;
 }
@@ -42,8 +44,8 @@ Future<List<_TokenResult>> _analyzeInIsolate((String, List<String>) input) =>
     Isolate.run(() async {
       final mecari = await Mecari.create();
       try {
-        mecari.loadModelFile(MecariModel.readings, input.$1);
-        return _results(mecari, input.$2);
+        await mecari.loadModelFile(MecariModel.readings, input.$1);
+        return await _results(mecari, input.$2);
       } finally {
         mecari.dispose();
       }
@@ -59,7 +61,7 @@ void main() {
     modelPath = decompressedModelFile(MecariModel.readings)!;
     sentences = File('test/fixtures/sentences.txt').readAsLinesSync();
     mecari = await Mecari.create();
-    mecari.loadModelFile(MecariModel.readings, modelPath);
+    await mecari.loadModelFile(MecariModel.readings, modelPath);
   });
 
   tearDownAll(() {
@@ -72,49 +74,39 @@ void main() {
     ('spaces', '   '),
     ('newlines and tabs', '\n\t \n'),
   ]) {
-    test('$label is safe and preserves positions', () {
-      final analysis = mecari.analyze(text, model: MecariModel.readings);
-      try {
-        expectTokenPositions(analysis);
-      } finally {
-        analysis.dispose();
-      }
+    test('$label is safe and preserves positions', () async {
+      final analysis = await mecari.analyze(text, model: MecariModel.readings);
+      expectTokenPositions(analysis);
     }, skip: modelsSkip);
   }
 
-  test('10,000-character fixture text is safe and preserves positions', () {
-    final buffer = StringBuffer();
-    while (buffer.length < 10000) {
-      buffer.write(sentences[buffer.length % sentences.length]);
-    }
-    final text = buffer.toString().substring(0, 10000);
-    expect(text.length, 10000);
-    final analysis = mecari.analyze(text, model: MecariModel.readings);
-    try {
+  test(
+    '10,000-character fixture text is safe and preserves positions',
+    () async {
+      final buffer = StringBuffer();
+      while (buffer.length < 10000) {
+        buffer.write(sentences[buffer.length % sentences.length]);
+      }
+      final text = buffer.toString().substring(0, 10000);
+      expect(text.length, 10000);
+      final analysis = await mecari.analyze(text, model: MecariModel.readings);
       expectTokenPositions(analysis);
-    } finally {
-      analysis.dispose();
-    }
-  }, skip: modelsSkip);
+    },
+    skip: modelsSkip,
+  );
 
   test(
-    '1,000 sync/async analysis lifecycles grow RSS by at most 20 MiB',
+    '1,000 analysis lifecycles grow RSS by at most 20 MiB',
     () async {
       var rss100 = 0;
       var rss1000 = 0;
       for (var i = 1; i <= 1000; i++) {
         final engine = await Mecari.create();
-        engine.loadModelFile(MecariModel.readings, modelPath);
-        final analysis = engine.analyze(
+        await engine.loadModelFile(MecariModel.readings, modelPath);
+        await engine.analyze(
           sentences[(i - 1) % sentences.length],
           model: MecariModel.readings,
         );
-        analysis.dispose();
-        final asyncAnalysis = await engine.analyzeAsync(
-          sentences[(i - 1) % sentences.length],
-          model: MecariModel.readings,
-        );
-        asyncAnalysis.dispose();
         engine.dispose();
         if (i == 100) rss100 = ProcessInfo.currentRss;
         if (i == 1000) rss1000 = ProcessInfo.currentRss;
@@ -136,7 +128,7 @@ void main() {
   );
 
   test('two isolates produce the same results as one isolate', () async {
-    final expected = _results(mecari, sentences);
+    final expected = await _results(mecari, sentences);
     final results = await Future.wait([
       _analyzeInIsolate((modelPath, sentences)),
       _analyzeInIsolate((modelPath, sentences)),

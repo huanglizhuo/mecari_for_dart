@@ -17,9 +17,8 @@
 ///   signed i32, so they are normalized to unsigned 32-bit in Dart.
 ///
 /// Every `_malloc` allocation is released in a `finally` block. The web has
-/// no `NativeFinalizer`, so `Finalizer`s release dropped engines and
-/// analyses as a fallback (explicit `dispose` is the primary path).
-/// Internal only.
+/// no `NativeFinalizer`, so a `Finalizer` releases a dropped engine as a
+/// fallback (explicit `dispose` is the primary path). Internal only.
 library;
 
 import 'dart:convert';
@@ -27,6 +26,7 @@ import 'dart:js_interop';
 import 'dart:typed_data';
 
 import '../backend_stub.dart';
+import '../decode.dart';
 import '../types.dart';
 
 export '../backend_stub.dart' show MecariBackend;
@@ -126,9 +126,6 @@ extension type _WasmModule._(JSObject _) implements JSObject {
     int errorOut,
   );
 
-  @JS('_mecari_engine_has_model')
-  external int engineHasModel(int engine, int modelId);
-
   @JS('_mecari_engine_unload_model')
   external int engineUnloadModel(int engine, int modelId);
 
@@ -150,18 +147,6 @@ extension type _WasmModule._(JSObject _) implements JSObject {
 
   @JS('_mecari_analysis_to_json')
   external int analysisToJson(int analysis);
-
-  @JS('_mecari_analysis_align_token')
-  external int analysisAlignToken(
-    int engine,
-    int analysis,
-    int tokenIndex,
-    int pronunciation,
-    int mode,
-    int flags,
-    int jsonOut,
-    int errorOut,
-  );
 
   @JS('_mecari_analysis_align_all')
   external int analysisAlignAll(
@@ -234,21 +219,6 @@ final class _WasmRef {
 
   final _WasmModule module;
   final int ptr;
-}
-
-/// Owns a wasm `MecariAnalysis*`; a `Finalizer` releases it when the
-/// handle becomes unreachable (`dispose` is the primary release path).
-final class _AnalysisHandle {
-  _AnalysisHandle(this._module, this._ptr) {
-    _finalizer.attach(this, _WasmRef(_module, _ptr), detach: this);
-  }
-
-  static final Finalizer<_WasmRef> _finalizer = Finalizer(
-    (ref) => ref.module.analysisFree(ref.ptr),
-  );
-
-  final _WasmModule _module;
-  final int _ptr;
 }
 
 /// `dart:js_interop` backend over the wasm C ABI of `mecari_for_dart.js`.
@@ -360,7 +330,9 @@ final class MecariBackendWeb implements MecariBackend {
       _module.utf8ToString(_module.upstreamRevision().toUnsigned(32));
 
   @override
-  void loadModel(String modelId, Uint8List bytes) {
+  Future<void> loadModel(String modelId, Uint8List bytes) async {
+    // The wasm module is single-threaded: the load cannot leave the
+    // calling (main) isolate, so it runs synchronously.
     final engine = _engine!;
     int? idPtr, dataPtr, errSlot;
     try {
@@ -379,27 +351,10 @@ final class MecariBackendWeb implements MecariBackend {
   }
 
   @override
-  void loadModelFile(String modelId, String path) {
+  Future<void> loadModelFile(String modelId, String path) {
     throw UnsupportedError(
       'mecari_for_dart cannot read files on the web; load the model bytes '
       'with loadModel instead',
-    );
-  }
-
-  @override
-  Future<void> loadModelAsync(String modelId, Uint8List bytes) {
-    // The wasm module is single-threaded: the load cannot leave the
-    // calling (main) isolate; it runs synchronously here and the returned
-    // future is already complete.
-    loadModel(modelId, bytes);
-    return Future<void>.value();
-  }
-
-  @override
-  Future<void> loadModelFileAsync(String modelId, String path) {
-    throw UnsupportedError(
-      'mecari_for_dart cannot read files on the web; load the model bytes '
-      'with loadModelAsync instead',
     );
   }
 
@@ -429,15 +384,6 @@ final class MecariBackendWeb implements MecariBackend {
   }
 
   @override
-  bool hasModel(String modelId) {
-    final engine = _engine!;
-    return _withUtf8(
-      modelId,
-      (ptr) => _module.engineHasModel(engine, ptr) != 0,
-    );
-  }
-
-  @override
   bool unloadModel(String modelId) {
     final engine = _engine!;
     return _withUtf8(
@@ -450,10 +396,16 @@ final class MecariBackendWeb implements MecariBackend {
   bool get hasPronAligner => _module.engineHasPronAligner(_engine!) != 0;
 
   @override
-  BackendAnalysis analyze(String modelId, String text) {
+  Future<MecariAnalysis> analyze(
+    String modelId,
+    String text, {
+    ({int mode, int flags})? furigana,
+  }) async {
+    // Single-threaded wasm: runs synchronously on the calling isolate.
     final engine = _engine!;
     final units = utf8.encode(text);
-    int? idPtr, textPtr, analysisSlot, errSlot;
+    int? idPtr, textPtr, analysisSlot, jsonSlot, errSlot;
+    int? analysis;
     try {
       idPtr = _allocUtf8(modelId);
       textPtr = _allocBytes(units);
@@ -470,97 +422,33 @@ final class MecariBackendWeb implements MecariBackend {
         ),
         errSlot,
       );
-      final handle = _AnalysisHandle(_module, _readPtr(analysisSlot));
-      final json = _takeString(_module.analysisToJson(handle._ptr));
-      return (handle: handle, json: json);
+      analysis = _readPtr(analysisSlot);
+      final json = _takeString(_module.analysisToJson(analysis));
+      String? furiganaJson;
+      if (furigana != null) {
+        jsonSlot = _allocSlot();
+        _check(
+          _module.analysisAlignAll(
+            engine,
+            analysis,
+            furigana.mode,
+            furigana.flags,
+            jsonSlot,
+            errSlot,
+          ),
+          errSlot,
+        );
+        furiganaJson = _takeString(_readPtr(jsonSlot));
+      }
+      return decodeAnalysis(text, json, furiganaJson);
     } finally {
+      if (analysis != null) _module.analysisFree(analysis);
+      _free(jsonSlot);
       _free(errSlot);
       _free(analysisSlot);
       _free(textPtr);
       _free(idPtr);
     }
-  }
-
-  @override
-  Future<BackendDecodedAnalysis> analyzeAsync(String modelId, String text) {
-    final result = analyze(modelId, text);
-    return Future<BackendDecodedAnalysis>.value((
-      handle: result.handle,
-      data: decodeBackendAnalysis(text, result.json),
-    ));
-  }
-
-  @override
-  String alignToken(
-    Object analysisHandle,
-    int tokenIndex,
-    String pronunciation,
-    int mode,
-    int flags,
-  ) {
-    final engine = _engine!;
-    final handle = analysisHandle as _AnalysisHandle;
-    int? pronPtr, jsonSlot, errSlot;
-    try {
-      pronPtr = _allocUtf8(pronunciation);
-      jsonSlot = _allocSlot();
-      errSlot = _allocSlot();
-      _check(
-        _module.analysisAlignToken(
-          engine,
-          handle._ptr,
-          tokenIndex,
-          pronPtr,
-          mode,
-          flags,
-          jsonSlot,
-          errSlot,
-        ),
-        errSlot,
-      );
-      return _takeString(_readPtr(jsonSlot));
-    } finally {
-      _free(errSlot);
-      _free(jsonSlot);
-      _free(pronPtr);
-    }
-  }
-
-  @override
-  String alignAll(Object analysisHandle, int mode, int flags) {
-    final engine = _engine!;
-    final handle = analysisHandle as _AnalysisHandle;
-    int? jsonSlot, errSlot;
-    try {
-      jsonSlot = _allocSlot();
-      errSlot = _allocSlot();
-      _check(
-        _module.analysisAlignAll(
-          engine,
-          handle._ptr,
-          mode,
-          flags,
-          jsonSlot,
-          errSlot,
-        ),
-        errSlot,
-      );
-      return _takeString(_readPtr(jsonSlot));
-    } finally {
-      _free(errSlot);
-      _free(jsonSlot);
-    }
-  }
-
-  @override
-  Future<List<List<AlignedSpan>?>> alignAllAsync(
-    Object analysisHandle,
-    int mode,
-    int flags,
-  ) {
-    return Future<List<List<AlignedSpan>?>>.value(
-      decodeBackendAlignAll(alignAll(analysisHandle, mode, flags)),
-    );
   }
 
   @override
@@ -591,13 +479,6 @@ final class MecariBackendWeb implements MecariBackend {
       _free(pronPtr);
       _free(surfacePtr);
     }
-  }
-
-  @override
-  void freeAnalysis(Object analysisHandle) {
-    final handle = analysisHandle as _AnalysisHandle;
-    _AnalysisHandle._finalizer.detach(handle);
-    handle._module.analysisFree(handle._ptr);
   }
 
   @override

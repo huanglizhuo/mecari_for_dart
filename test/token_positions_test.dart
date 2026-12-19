@@ -27,19 +27,14 @@ void main() {
   });
 
   for (final (label, text) in _inputs) {
-    test('$label: ${jsonEncode(text)}', () {
-      final analysis = mecari.analyze(text, model: MecariModel.readings);
-      try {
-        expectTokenPositions(analysis);
-      } finally {
-        analysis.dispose();
-      }
+    test('$label: ${jsonEncode(text)}', () async {
+      final analysis = await mecari.analyze(text, model: MecariModel.readings);
+      expectTokenPositions(analysis);
     }, skip: modelsSkip);
   }
 
-  test('full-width digits: ２０ is [0, 2) and 人 is [2, 3)', () {
-    final analysis = mecari.analyze('２０人', model: MecariModel.readings);
-    addTearDown(analysis.dispose);
+  test('full-width digits: ２０ is [0, 2) and 人 is [2, 3)', () async {
+    final analysis = await mecari.analyze('２０人', model: MecariModel.readings);
     expect(
       [
         for (final token in analysis.tokens)
@@ -49,13 +44,10 @@ void main() {
     );
     // The positions are the ones of the original, not the normalized, text.
     expect(analysis.tokens.first.normalizedSurface, '20');
-    expect(analysis.tokens.first.normByteBegin, 0);
-    expect(analysis.tokens.first.normByteEnd, 2);
   }, skip: modelsSkip);
 
-  test('half-width katakana: ｶﾀｶﾅ is one token at [0, 4)', () {
-    final analysis = mecari.analyze('ｶﾀｶﾅ', model: MecariModel.readings);
-    addTearDown(analysis.dispose);
+  test('half-width katakana: ｶﾀｶﾅ is one token at [0, 4)', () async {
+    final analysis = await mecari.analyze('ｶﾀｶﾅ', model: MecariModel.readings);
     expect(analysis.normalizedText, 'カタカナ');
     expect(
       [
@@ -66,9 +58,8 @@ void main() {
     );
   }, skip: modelsSkip);
 
-  test('an emoji outside the BMP counts as two UTF-16 code units', () {
-    final analysis = mecari.analyze('😀東京へ', model: MecariModel.readings);
-    addTearDown(analysis.dispose);
+  test('an emoji outside the BMP counts as two UTF-16 code units', () async {
+    final analysis = await mecari.analyze('😀東京へ', model: MecariModel.readings);
     expect(
       [
         for (final token in analysis.tokens)
@@ -78,10 +69,12 @@ void main() {
     );
   }, skip: modelsSkip);
 
-  test('a ZWJ emoji sequence is one token of 8 code units', () {
+  test('a ZWJ emoji sequence is one token of 8 code units', () async {
     const family = '👨‍👩‍👧';
-    final analysis = mecari.analyze('$familyです', model: MecariModel.readings);
-    addTearDown(analysis.dispose);
+    final analysis = await mecari.analyze(
+      '$familyです',
+      model: MecariModel.readings,
+    );
     expect(family.codeUnits.length, 8);
     expect(
       [
@@ -92,9 +85,11 @@ void main() {
     );
   }, skip: modelsSkip);
 
-  test('leading and trailing whitespace are not part of any token', () {
-    final analysis = mecari.analyze('  前後  ', model: MecariModel.readings);
-    addTearDown(analysis.dispose);
+  test('leading and trailing whitespace are not part of any token', () async {
+    final analysis = await mecari.analyze(
+      '  前後  ',
+      model: MecariModel.readings,
+    );
     expect(analysis.tokens.single.start, 2);
     expect(analysis.tokens.single.end, 4);
     expect(analysis.tokens.single.leadingWhitespace, '  ');

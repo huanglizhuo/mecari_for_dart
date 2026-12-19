@@ -141,8 +141,8 @@ char* SpansToJson(const std::vector<WebDemoAlignedSpan>& spans) {
 }
 
 // Maps mode/flags to WebDemoPronCompareOptions. Returns false for an unknown
-// mode. `is_semiotic` is taken from the flags here; align_token overrides it
-// with the token's own value (the flag bit is ignored there).
+// mode. `is_semiotic` is taken from the flags here; AlignAnalysisToken
+// overrides it with the token's own value (the flag bit is ignored there).
 bool MapCompareOptions(int32_t mode, uint32_t flags,
                        WebDemoPronCompareOptions* options) {
   switch (mode) {
@@ -175,7 +175,7 @@ struct MecariEngine {
 };
 
 // Owns the analysis result plus the raw input it was produced from, so that
-// align_token can map normalized spans back to the original text.
+// AlignAnalysisToken can map normalized spans back to the original text.
 struct MecariAnalysis {
   std::string raw_input;
   WebDemoAnalysisResult result;
@@ -183,30 +183,17 @@ struct MecariAnalysis {
 
 namespace {
 
+// Aligns token `token_index` of `analysis` with `pron`, mapping the aligned
+// spans back to the original text via the normalization edits.
 absl::StatusOr<std::vector<WebDemoAlignedSpan>> AlignAnalysisToken(
     const MecariEngine* engine, const MecariAnalysis* analysis,
-    size_t token_index, const char* pronunciation, int32_t mode,
-    uint32_t flags) {
-  if (token_index >= analysis->result.tokens.size()) {
-    return absl::InvalidArgumentError(
-        "token_index out of range: " + std::to_string(token_index));
-  }
+    size_t token_index, absl::string_view pron, int32_t mode, uint32_t flags) {
   const auto& token = analysis->result.tokens[token_index];
   WebDemoPronCompareOptions options;
   if (!MapCompareOptions(mode, flags, &options)) {
     return InvalidArgument("mode must be a MECARI_PRON_COMPARE_* value");
   }
   options.is_semiotic = token.is_semiotic;
-  std::string joined_pronunciation;
-  absl::string_view pron;
-  if (pronunciation == nullptr) {
-    for (const auto& part : token.pron_parts) {
-      joined_pronunciation.append(part.pronunciation);
-    }
-    pron = joined_pronunciation;
-  } else {
-    pron = ToView(pronunciation);
-  }
   return engine->engine.AlignTokenPronunciation(
       analysis->raw_input, analysis->result.normalization_edits,
       token.orig_byte_begin, token.orig_byte_end, token.normalized_surface,
@@ -405,34 +392,6 @@ char* mecari_analysis_to_json(const MecariAnalysis* analysis) {
   return CopyCString(out);
 }
 
-int32_t mecari_analysis_align_token(const MecariEngine* engine,
-                                    const MecariAnalysis* analysis,
-                                    size_t token_index,
-                                    const char* pronunciation, int32_t mode,
-                                    uint32_t flags, char** json_out,
-                                    char** error_out) {
-  if (error_out != nullptr) *error_out = nullptr;
-  if (json_out != nullptr) *json_out = nullptr;
-  if (engine == nullptr || analysis == nullptr || json_out == nullptr) {
-    return ToCResult(
-        InvalidArgument("engine, analysis, and json_out must not be null"),
-        error_out);
-  }
-  if (absl::Status s = EnsureIcuDataInitialized(); !s.ok()) {
-    return ToCResult(s, error_out);
-  }
-  absl::StatusOr<std::vector<WebDemoAlignedSpan>> spans = AlignAnalysisToken(
-      engine, analysis, token_index, pronunciation, mode, flags);
-  if (!spans.ok()) {
-    return ToCResult(spans.status(), error_out);
-  }
-  *json_out = SpansToJson(*spans);
-  if (*json_out == nullptr) {
-    return ToCResult(absl::InternalError("out of memory"), error_out);
-  }
-  return 0;
-}
-
 int32_t mecari_analysis_align_all(const MecariEngine* engine,
                                   const MecariAnalysis* analysis, int32_t mode,
                                   uint32_t flags, char** json_out,
@@ -477,7 +436,7 @@ int32_t mecari_analysis_align_all(const MecariEngine* engine,
       continue;
     }
     absl::StatusOr<std::vector<WebDemoAlignedSpan>> spans = AlignAnalysisToken(
-        engine, analysis, i, pronunciation.c_str(), mode, flags);
+        engine, analysis, i, pronunciation, mode, flags);
     if (!spans.ok()) {
       out.append("null");
     } else {

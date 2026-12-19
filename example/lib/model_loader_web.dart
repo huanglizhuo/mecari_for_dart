@@ -27,5 +27,5 @@ Future<void> loadMecariModel(Mecari mecari, MecariModel model) async {
     }
     bytes = (await response.arrayBuffer().toDart).toDart.asUint8List();
   }
-  await mecari.loadModelAsync(model, bytes);
+  await mecari.loadModel(model, bytes);
 }

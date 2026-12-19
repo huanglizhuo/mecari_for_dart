@@ -1,14 +1,19 @@
 /// Public data types of `package:mecari_for_dart`.
 ///
-/// The result types mirror the analysis JSON schema produced by the native
-/// library (see `docs/tasks/T03.md`); the `fromJson` constructors decode
-/// that schema.
+/// The result types are plain Dart values (decoded from the native JSON in
+/// `decode.dart`); they hold no native resources.
 library;
+
+/// Release tag of the google/mecari models this package is built for.
+const String modelsReleaseTag = 'models-20261217';
+
+const String _modelsReleaseUrl =
+    'https://github.com/google/mecari/releases/download/$modelsReleaseTag/';
 
 /// The Mecari models that a `Mecari` engine can load.
 ///
 /// Model ids equal the file stem of the model files from the
-/// `models-20261217` release of google/mecari.
+/// [modelsReleaseTag] release of google/mecari.
 enum MecariModel {
   /// Hiragana readings (`mecari_readings`).
   readings('mecari_readings'),
@@ -33,12 +38,18 @@ enum MecariModel {
   /// The name of the (xz-compressed) model file for this model.
   String get fileName => '$id.bin.xz';
 
+  /// Download URL of [fileName] in the [modelsReleaseTag] release.
+  Uri get url => Uri.parse('$_modelsReleaseUrl$fileName');
+
   /// Whether analyses made with this model carry pitch-accent data.
   bool get hasPitchAccent => this == readingsPitch || this == pronsPitch;
 }
 
 /// File name of the pronunciation aligner model (uncompressed).
 const String pronAlignerFileName = 'mecari_pron_aligner.bin';
+
+/// Download URL of [pronAlignerFileName] in the [modelsReleaseTag] release.
+Uri get pronAlignerUrl => Uri.parse('$_modelsReleaseUrl$pronAlignerFileName');
 
 /// Error thrown when a native Mecari call fails.
 ///
@@ -105,25 +116,25 @@ class PronCompareOptions {
 /// One part of a token's pronunciation; a token can have several parts, for
 /// example around punctuation or foreign-script spans.
 class PronPart {
-  /// Decodes a part from the analysis JSON schema (`docs/tasks/T03.md`).
-  PronPart.fromJson(Map<String, Object?> json)
-    : pronunciation = json['pronunciation'] as String,
-      hasAccent = json['hasAccent'] as bool,
-      phraseStart = json['phraseStart'] as bool,
-      accentType = json['accentType'] as int,
-      isForeignScript = json['isForeignScript'] as bool;
+  const PronPart({
+    required this.pronunciation,
+    required this.hasAccent,
+    required this.phraseStart,
+    required this.accentType,
+    required this.isForeignScript,
+  });
 
   /// The pronunciation of this part (kana).
-  String pronunciation;
+  final String pronunciation;
 
   /// Whether this part carries a pitch-accent nucleus.
-  bool hasAccent;
+  final bool hasAccent;
 
   /// Whether this part starts a new accent phrase.
-  bool phraseStart;
+  final bool phraseStart;
 
   /// The accent type (downstep position); meaningful when [hasAccent].
-  int accentType;
+  final int accentType;
 
   /// Whether this part belongs to a token written in a foreign script.
   ///
@@ -131,74 +142,55 @@ class PronPart {
   /// surface contains a letter from a non-Japanese script and no kana or
   /// kanji. For example, `iPhone` is marked foreign, so an app displaying
   /// readings in katakana can pass [pronunciation] to `Mecari.toKatakana`.
-  bool isForeignScript;
+  final bool isForeignScript;
 }
 
 /// A token of an analysis: a surface form plus its pronunciation parts.
 class MecariToken {
-  /// Decodes a token from the analysis JSON schema (`docs/tasks/T03.md`).
-  MecariToken.fromJson(Map<String, Object?> json)
-    : leadingWhitespace = json['leadingWhitespace'] as String,
-      surface = json['surface'] as String,
-      normalizedSurface = json['normalizedSurface'] as String,
-      origByteBegin = json['origByteBegin'] as int,
-      origByteEnd = json['origByteEnd'] as int,
-      normByteBegin = json['normByteBegin'] as int,
-      normByteEnd = json['normByteEnd'] as int,
-      isSemiotic = json['isSemiotic'] as bool,
-      start = 0,
-      end = 0,
-      pronParts = [
-        for (final part in json['pronParts'] as List)
-          PronPart.fromJson(part as Map<String, Object?>),
-      ];
+  const MecariToken({
+    required this.leadingWhitespace,
+    required this.surface,
+    required this.normalizedSurface,
+    required this.start,
+    required this.end,
+    required this.isSemiotic,
+    required this.pronParts,
+    this.furigana,
+  });
 
   /// Whitespace preceding this token in the original input.
-  String leadingWhitespace;
+  final String leadingWhitespace;
 
   /// The surface form as it appears in the original input.
-  String surface;
+  final String surface;
 
   /// The surface form after normalization (for example full-width digits
   /// converted to ASCII).
-  String normalizedSurface;
-
-  /// Start of [surface] as a UTF-8 byte offset into the original input.
-  int origByteBegin;
-
-  /// End (exclusive) of [surface] as a UTF-8 byte offset into the original
-  /// input.
-  int origByteEnd;
+  final String normalizedSurface;
 
   /// Start of [surface] in the original input, as a UTF-16 code unit
-  /// offset: `analysis.text.substring(token.start, token.end)` is
-  /// exactly [surface].
+  /// offset: `analysis.text.substring(token.start, token.end)` is exactly
+  /// [surface].
   ///
   /// This is the index unit of [String.substring], [String.indexOf] and
-  /// [String.codeUnitAt] (a character outside the BMP counts as two). The
-  /// engine reports positions in the original text as UTF-8 byte offsets
-  /// ([origByteBegin]); the analysis converts them to this index unit
-  /// once, when it is decoded. Stays 0 on a token decoded with
-  /// [MecariToken.fromJson] directly; use [MecariAnalysis.tokens].
-  int start;
+  /// [String.codeUnitAt] (a character outside the BMP counts as two).
+  final int start;
 
   /// End (exclusive) of [surface] in the original input, as a UTF-16 code
   /// unit offset (see [start]).
-  int end;
-
-  /// Start of [normalizedSurface] as a UTF-8 byte offset into the normalized
-  /// text.
-  int normByteBegin;
-
-  /// End (exclusive) of [normalizedSurface] as a UTF-8 byte offset into the
-  /// normalized text.
-  int normByteEnd;
+  final int end;
 
   /// Whether this token was produced by semiotic (non-dictionary) analysis.
-  bool isSemiotic;
+  final bool isSemiotic;
 
   /// The pronunciation parts of this token.
-  List<PronPart> pronParts;
+  final List<PronPart> pronParts;
+
+  /// The [pronunciation] aligned with [surface] (for furigana rendering), or
+  /// `null` when `furigana: true` was not passed to `Mecari.analyze`, or
+  /// when this token cannot be aligned (no pronunciation parts, a special
+  /// pronunciation such as `sil-m`, or an alignment failure).
+  final List<AlignedSpan>? furigana;
 
   /// The token's pronunciation: all [pronParts] joined.
   String get pronunciation => pronParts.map((p) => p.pronunciation).join();
@@ -206,24 +198,56 @@ class MecariToken {
 
 /// A span of surface text aligned with part of a pronunciation.
 class AlignedSpan {
-  /// Decodes a span from the alignment JSON schema (`docs/tasks/T03.md`).
-  AlignedSpan.fromJson(Map<String, Object?> json)
-    : text = json['text'] as String,
-      pronunciation = json['pronunciation'] as String,
-      isTrivial = json['isTrivial'] as bool,
-      isForeignScript = json['isForeignScript'] as bool;
+  const AlignedSpan({
+    required this.text,
+    required this.pronunciation,
+    required this.isTrivial,
+    required this.isForeignScript,
+  });
 
   /// The surface text of this span (in the original input for token
   /// alignment).
-  String text;
+  final String text;
 
   /// The pronunciation aligned to [text].
-  String pronunciation;
+  final String pronunciation;
 
   /// Whether [text] is kana that already reads as [pronunciation] and needs
   /// no furigana annotation.
-  bool isTrivial;
+  final bool isTrivial;
 
   /// Whether [text] is written in a foreign script.
-  bool isForeignScript;
+  final bool isForeignScript;
+}
+
+/// Result of `Mecari.analyze`: a plain Dart value that holds no native
+/// resources (nothing to dispose).
+class MecariAnalysis {
+  const MecariAnalysis({
+    required this.text,
+    required this.normalizedText,
+    required this.hasNormalizationChanges,
+    required this.hasPitchAccent,
+    required this.tokens,
+    required this.trailingWhitespace,
+  });
+
+  /// The original input text passed to `Mecari.analyze`.
+  final String text;
+
+  /// The input after normalization (for example full-width digits converted
+  /// to ASCII).
+  final String normalizedText;
+
+  /// Whether normalization changed the input at all.
+  final bool hasNormalizationChanges;
+
+  /// Whether the analysis carries pitch-accent data (model-dependent).
+  final bool hasPitchAccent;
+
+  /// The tokens of the analysis, in input order.
+  final List<MecariToken> tokens;
+
+  /// The whitespace at the end of the original input.
+  final String trailingWhitespace;
 }

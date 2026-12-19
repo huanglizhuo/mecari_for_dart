@@ -33,13 +33,15 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('readings model timing and RSS probe', (tester) async {
-    final data = await rootBundle.load('assets/models/mecari_readings.bin');
+    final data = await rootBundle.load(
+      'assets/models/mecari_readings_pitch.bin',
+    );
     final bytes = data.buffer.asUint8List(
       data.offsetInBytes,
       data.lengthInBytes,
     );
     final temp = await Directory.systemTemp.createTemp('mecari_probe_');
-    final modelFile = File('${temp.path}/mecari_readings.bin');
+    final modelFile = File('${temp.path}/mecari_readings_pitch.bin');
     await modelFile.writeAsBytes(bytes, flush: true);
 
     Mecari? mecari;
@@ -52,23 +54,22 @@ void main() {
       final rssBeforeLoad = ProcessInfo.currentRss;
 
       final fileWatch = Stopwatch()..start();
-      mecari.loadModelFile(MecariModel.readings, modelFile.path);
+      await mecari.loadModelFile(MecariModel.readingsPitch, modelFile.path);
       fileWatch.stop();
       final loadFileUs = fileWatch.elapsedMicroseconds;
       final rssAfterLoad = ProcessInfo.currentRss;
 
       final analyzeWatch = Stopwatch()..start();
       for (final sentence in _sentences) {
-        final analysis = mecari.analyze(sentence, model: MecariModel.readings);
-        try {
-          for (final token in analysis.tokens) {
-            expect(
-              analysis.text.substring(token.start, token.end),
-              token.surface,
-            );
-          }
-        } finally {
-          analysis.dispose();
+        final analysis = await mecari.analyze(
+          sentence,
+          model: MecariModel.readingsPitch,
+        );
+        for (final token in analysis.tokens) {
+          expect(
+            analysis.text.substring(token.start, token.end),
+            token.surface,
+          );
         }
       }
       analyzeWatch.stop();
@@ -76,14 +77,13 @@ void main() {
 
       asyncMecari = await Mecari.create();
       final asyncWatch = Stopwatch()..start();
-      await asyncMecari.loadModelAsync(MecariModel.readings, bytes);
+      await asyncMecari.loadModel(MecariModel.readingsPitch, bytes);
       asyncWatch.stop();
-      final asyncAnalysis = asyncMecari.analyze(
+      final asyncAnalysis = await asyncMecari.analyze(
         '東京へ行く',
-        model: MecariModel.readings,
+        model: MecariModel.readingsPitch,
       );
       expect(asyncAnalysis.tokens.first.pronunciation, 'とうきょう');
-      asyncAnalysis.dispose();
 
       debugPrint(
         'PROBE platform=${Platform.operatingSystem} '

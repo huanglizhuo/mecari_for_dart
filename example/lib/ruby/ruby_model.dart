@@ -245,22 +245,20 @@ PronCompareOptions rubyPronCompareOptions(RubyRenderConfig config) {
   );
 }
 
-/// [RubyAlignmentProvider] backed by a [Mecari] engine and a live
-/// [MecariAnalysis] — the port of upstream `createWasmRubyAlignmentProvider`
-/// in `web_demo/index.ts`.
+/// [RubyAlignmentProvider] backed by a [Mecari] engine and an [analysis]
+/// made with `furigana: true` — the port of upstream
+/// `createWasmRubyAlignmentProvider` in `web_demo/index.ts`.
 ///
-/// Token alignment first uses the batch-alignment cache when its token index
-/// and joined pronunciation match, then falls back to [Mecari.alignToken].
-/// [RubyPronCompareMode.all] maps to strict comparison plus
-/// `mergeTrivialSpans`, exactly like upstream.
+/// Token alignment returns the analysis' [MecariToken.furigana] (computed
+/// with [rubyPronCompareOptions] of the same config); anything else is
+/// aligned with [Mecari.align]. [RubyPronCompareMode.all] maps to strict
+/// comparison plus `mergeTrivialSpans`, exactly like upstream.
 class MecariRubyAlignmentProvider implements RubyAlignmentProvider {
-  /// Creates a provider over [mecari] and the open [analysis], optionally
-  /// using the result of [Mecari.alignAllTokensAsync].
-  MecariRubyAlignmentProvider(this._mecari, this._analysis, [this._alignments]);
+  /// Creates a provider over [mecari] and [analysis].
+  MecariRubyAlignmentProvider(this._mecari, this._analysis);
 
   final Mecari _mecari;
   final MecariAnalysis _analysis;
-  final List<List<AlignedSpan>?>? _alignments;
 
   @override
   bool get hasPronAligner => _mecari.hasPronAligner;
@@ -273,24 +271,13 @@ class MecariRubyAlignmentProvider implements RubyAlignmentProvider {
     RubyToken? token,
     int? tokenIndex,
   }) {
-    final options = rubyPronCompareOptions(config);
-    final alignments = _alignments;
-    final useCache =
-        alignments != null &&
-        tokenIndex != null &&
-        tokenIndex >= 0 &&
-        tokenIndex < alignments.length &&
-        pronunciation == _analysis.tokens[tokenIndex].pronunciation;
-    final spans = useCache
-        ? alignments[tokenIndex]
-        : tokenIndex != null
-        ? _mecari.alignToken(
-            _analysis,
-            tokenIndex,
-            pronunciation: pronunciation,
-            options: options,
-          )
-        : _mecari.align(surface, pronunciation, options: options);
+    final spans = tokenIndex != null
+        ? _analysis.tokens[tokenIndex].furigana
+        : _mecari.align(
+            surface,
+            pronunciation,
+            options: rubyPronCompareOptions(config),
+          );
     return [
       for (final span in spans ?? const <AlignedSpan>[])
         RubyAlignedSpan(

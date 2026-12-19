@@ -102,7 +102,7 @@ const main = async () => {
   mod._mecari_init();
   mod._mecari_init();
   check(true, 'mecari_init can be called repeatedly');
-  check(mod._mecari_api_version() === 1, 'mecari_api_version() == 1');
+  check(mod._mecari_api_version() === 2, 'mecari_api_version() == 2');
   const rev = mod.UTF8ToString(mod._mecari_upstream_revision()); // static, do not free
   check(rev.startsWith('00416d6d'), 'mecari_upstream_revision() starts with 00416d6d');
 
@@ -200,7 +200,7 @@ const main = async () => {
     check(reconstructsInput(json), 'readings: token surfaces reconstruct the input');
   }
 
-  /* 4b. align_all requires the aligner, then matches align_token(NULL). */
+  /* 4b. align_all requires the aligner, then aligns every token. */
   const alignJsonSlot = allocSlot();
   if (analysis !== 0) {
     const code = mod._mecari_analysis_align_all(
@@ -232,20 +232,8 @@ const main = async () => {
       const allItems = JSON.parse(allJson);
       check(allItems.length === tokens.length,
             'align_all array length equals the token count');
-      let allMatch = true;
-      for (let i = 0; i < tokens.length; i++) {
-        const itemCode = mod._mecari_analysis_align_token(
-            engine, analysis, i, 0, /* strict */ 0,
-            /* fine-grained */ 1 << 4, alignJsonSlot, errSlot);
-        const itemJson = readPtr(alignJsonSlot) !== 0 ?
-            takeString(readPtr(alignJsonSlot)) : null;
-        if (itemCode !== 0 || itemJson === null ||
-            (allItems[i] !== null && JSON.stringify(allItems[i]) !== itemJson)) {
-          allMatch = false;
-        }
-        if (itemCode !== 0) takeErr();
-      }
-      check(allMatch, 'every non-null align_all item byte-matches align_token(NULL)');
+      check(allItems[0].some((span) => span.text === '東' && span.pronunciation === 'とう'),
+            'align_all aligns 東 with とう (fine-grained)');
     }
   }
   mod._free(alignJsonSlot);
@@ -263,29 +251,6 @@ const main = async () => {
   }
   mod._mecari_analysis_free(r.analysis);
 
-  /* 6. align_token on the 東京 token (STRICT + FINE_GRAINED). */
-  if (json !== null && analysis !== 0) {
-    const tokens = JSON.parse(json).tokens;
-    const tokyoIndex = tokens.findIndex((t) => t.surface === '東京');
-    check(tokyoIndex >= 0, '東京 is a single token');
-    if (tokyoIndex >= 0) {
-      const jsonSlot = allocSlot();
-      const pronPtr = allocUtf8('とうきょう');
-      const code = mod._mecari_analysis_align_token(
-          engine, analysis, tokyoIndex, pronPtr,
-          /* mode: MECARI_PRON_COMPARE_STRICT */ 0,
-          /* flags: MECARI_ALIGN_FINE_GRAINED */ 1 << 4,
-          jsonSlot, errSlot);
-      if (code !== 0) console.log(`align_token failed: ${takeErr()}`);
-      const alignJson = readPtr(jsonSlot) !== 0 ? takeString(readPtr(jsonSlot)) : null;
-      check(code === 0 && alignJson !== null, 'align_token(東京) succeeds');
-      check(alignJson !== null && alignJson.length > 2,
-            'align_token(東京) returns a non-empty JSON array');
-      if (alignJson !== null) console.log(`align JSON: ${alignJson}`);
-      mod._free(pronPtr);
-      mod._free(jsonSlot);
-    }
-  }
   mod._mecari_analysis_free(analysis);
   analysis = 0;
 

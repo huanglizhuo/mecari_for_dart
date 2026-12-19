@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -82,20 +83,30 @@ void main() {
   testWidgets('ruby rendering analyzes 東京へ行く with fine-grained furigana', (
     tester,
   ) async {
-    await startModelServer([]);
-    app.main();
-    await pumpUntil(tester, find.byType(RubyFlowView));
-
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Readings'));
-    await pumpUntilGone(tester, find.text('^'));
+    // The local server only feeds the downloaded Readings model, which the
+    // web build fetches from its own origin instead; web keeps the bundled
+    // pitch model.
+    if (!kIsWeb) {
+      await startModelServer([]);
+      app.main();
+      await pumpUntil(tester, find.byType(RubyFlowView));
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Readings'));
+      await pumpUntilGone(tester, find.text('^'));
+    } else {
+      app.main();
+      await pumpUntil(tester, find.byType(RubyFlowView));
+    }
 
     registerTextInput(tester);
     await tester.enterText(find.byType(TextField), '東京へ行く');
     await pumpUntil(tester, find.text('東京へ行く'));
-    await pumpUntil(tester, find.text('とう'));
+    // The web build keeps the bundled pitch model, which marks the accent
+    // onto the first ruby.
+    final toh = kIsWeb ? '^とう' : 'とう';
+    await pumpUntil(tester, find.text(toh));
 
     expect(find.text('東'), findsOneWidget);
-    expect(find.text('とう'), findsOneWidget);
+    expect(find.text(toh), findsOneWidget);
     expect(find.text('京'), findsOneWidget);
     expect(find.text('きょう'), findsOneWidget);
     expect(find.text('へ'), findsOneWidget);
@@ -104,69 +115,77 @@ void main() {
     expect(find.text('く'), findsOneWidget);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  testWidgets('download switch caches a local model and analyzes with it', (
-    tester,
-  ) async {
-    final requests = <String>[];
-    await startModelServer(requests);
-    app.main();
-    await pumpUntil(tester, find.byType(RubyFlowView));
-    registerTextInput(tester);
-    await tester.enterText(find.byType(TextField), '東京へ行く');
-    await pumpUntil(tester, find.text('東'));
+  testWidgets(
+    'download switch caches a local model and analyzes with it',
+    (tester) async {
+      final requests = <String>[];
+      await startModelServer(requests);
+      app.main();
+      await pumpUntil(tester, find.byType(RubyFlowView));
+      registerTextInput(tester);
+      await tester.enterText(find.byType(TextField), '東京へ行く');
+      await pumpUntil(tester, find.text('東'));
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Readings'));
-    await pumpUntilCondition(
-      tester,
-      () => requests.contains('/mecari_readings.bin.xz'),
-      'the local model download',
-    );
-    await pumpUntilGone(
-      tester,
-      find.text('Downloading mecari_readings.bin.xz…'),
-    );
-    await pumpUntilCondition(tester, () {
-      for (final text in tester.widgetList<Text>(find.byType(Text))) {
-        if (text.textSpan?.toPlainText().contains('^') ?? false) return false;
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Readings'));
+      await pumpUntilCondition(
+        tester,
+        () => requests.contains('/mecari_readings.bin.xz'),
+        'the local model download',
+      );
+      await pumpUntilGone(
+        tester,
+        find.text('Downloading mecari_readings.bin.xz…'),
+      );
+      await pumpUntilCondition(tester, () {
+        for (final text in tester.widgetList<Text>(find.byType(Text))) {
+          if (text.textSpan?.toPlainText().contains('^') ?? false) return false;
+        }
+        return true;
+      }, 'ruby output without pitch markers');
+
+      final cache = File(
+        '${Directory.systemTemp.path}/mecari_models/mecari_readings.bin.xz',
+      );
+      expect(await cache.exists(), isTrue);
+      expect(await cache.length(), greaterThan(1000000));
+      expect(requests, ['/mecari_readings.bin.xz']);
+      expect(find.text('東'), findsOneWidget);
+      expect(find.text('とう'), findsOneWidget);
+      expect(find.text('京'), findsOneWidget);
+      expect(find.text('きょう'), findsOneWidget);
+    },
+    timeout: const Timeout(Duration(minutes: 10)),
+    skip: kIsWeb,
+  );
+
+  testWidgets(
+    'unmounting during a model load cleans up without errors',
+    (tester) async {
+      final responseGate = Completer<void>();
+      await startModelServer([], responseGate: responseGate.future);
+      app.main();
+      await pumpUntil(tester, find.byType(RubyFlowView));
+
+      await tester.tap(
+        find.widgetWithText(ChoiceChip, 'Pronunciations + Pitch'),
+      );
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox.shrink());
+      responseGate.complete();
+
+      for (var i = 0; i < 50; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
       }
-      return true;
-    }, 'ruby output without pitch markers');
-
-    final cache = File(
-      '${Directory.systemTemp.path}/mecari_models/mecari_readings.bin.xz',
-    );
-    expect(await cache.exists(), isTrue);
-    expect(await cache.length(), greaterThan(1000000));
-    expect(requests, ['/mecari_readings.bin.xz']);
-    expect(find.text('東'), findsOneWidget);
-    expect(find.text('とう'), findsOneWidget);
-    expect(find.text('京'), findsOneWidget);
-    expect(find.text('きょう'), findsOneWidget);
-  }, timeout: const Timeout(Duration(minutes: 10)));
-
-  testWidgets('unmounting during a model load cleans up without errors', (
-    tester,
-  ) async {
-    final responseGate = Completer<void>();
-    await startModelServer([], responseGate: responseGate.future);
-    app.main();
-    await pumpUntil(tester, find.byType(RubyFlowView));
-
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Pronunciations + Pitch'));
-    await tester.pump();
-    await tester.pumpWidget(const SizedBox.shrink());
-    responseGate.complete();
-
-    for (var i = 0; i < 50; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-    expect(tester.takeException(), isNull);
-  }, timeout: const Timeout(Duration(minutes: 10)));
+      expect(tester.takeException(), isNull);
+    },
+    timeout: const Timeout(Duration(minutes: 10)),
+    skip: kIsWeb,
+  );
 
   testWidgets('unmounting during analysis cleans up without errors', (
     tester,
   ) async {
-    await startModelServer([]);
+    if (!kIsWeb) await startModelServer([]);
     app.main();
     await pumpUntil(tester, find.byType(RubyFlowView));
     registerTextInput(tester);
@@ -186,7 +205,7 @@ void main() {
   testWidgets('10,000 characters build only visible ruby paragraphs', (
     tester,
   ) async {
-    await startModelServer([]);
+    if (!kIsWeb) await startModelServer([]);
     app.main();
     await pumpUntil(tester, find.byType(RubyFlowView));
     registerTextInput(tester);

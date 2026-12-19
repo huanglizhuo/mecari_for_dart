@@ -66,7 +66,7 @@ Future<void> main(List<String> args) async {
   );
 }
 
-void _usageError(String message) {
+Never _usageError(String message) {
   stderr.writeln('error: $message\n');
   stderr.writeln(_usage);
   exit(1);

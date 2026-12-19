@@ -1,8 +1,5 @@
 import 'package:mecari_for_dart/mecari_for_dart.dart';
 
-const _releaseBase =
-    'https://github.com/google/mecari/releases/download/models-20261217/';
-
 /// Overrides the release URL with a local test server base URL.
 ///
 /// Custom sources may serve uncompressed test bytes and are not checked
@@ -24,6 +21,6 @@ const modelReleaseSha256 = <MecariModel, String>{
 };
 
 Uri modelDownloadUri(MecariModel model) {
-  final base = modelBaseUriOverride ?? Uri.parse(_releaseBase);
-  return base.resolve('${model.id}.bin.xz');
+  final base = modelBaseUriOverride;
+  return base == null ? model.url : base.resolve(model.fileName);
 }

@@ -33,7 +33,7 @@ Future<void> loadMecariModel(Mecari mecari, MecariModel model) async {
       !await _hasReleaseHash(file, model)) {
     await _downloadModel(file, model);
   }
-  await mecari.loadModelFileAsync(model, file.path);
+  await mecari.loadModelFile(model, file.path);
 }
 
 Future<bool> _hasReleaseHash(File file, MecariModel model) async {

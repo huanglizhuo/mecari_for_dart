@@ -161,7 +161,7 @@ int main(int argc, char** argv) {
   mecari_init();
   mecari_init();
   check(1, "mecari_init can be called repeatedly");
-  check(mecari_api_version() == 1, "mecari_api_version() == 1");
+  check(mecari_api_version() == 2, "mecari_api_version() == 2");
   const char* rev = mecari_upstream_revision();
   check(rev != NULL && strncmp(rev, "00416d6d", 8) == 0,
         "mecari_upstream_revision() starts with 00416d6d");
@@ -259,7 +259,7 @@ int main(int argc, char** argv) {
           "readings: token surfaces reconstruct the input");
   }
 
-  /* 4b. align_all requires the aligner, then matches align_token(NULL). */
+  /* 4b. align_all requires the aligner, then aligns every token. */
   if (analysis != NULL) {
     char* all_json = NULL;
     code = mecari_analysis_align_all(
@@ -298,47 +298,13 @@ int main(int argc, char** argv) {
     mecari_string_free(err);
     err = NULL;
 
-    char* per_token[64] = {0};
-    int token_count = 0;
-    while (token_count < 64) {
-      char* surf = json_dup_string(json, "surface", token_count);
-      if (surf == NULL) break;
-      free(surf);
-      token_count++;
+    if (all_json != NULL) {
+      printf("align_all JSON: %s\n", all_json);
+      check(all_json[0] == '[', "align_all returns a JSON array");
+      check(strstr(all_json, "\"text\":\"東\",\"pronunciation\":\"とう\"") !=
+                NULL,
+            "align_all aligns 東 with とう (fine-grained)");
     }
-    check(token_count > 0 && token_count < 64,
-          "align_all test finds the analysis token count");
-    size_t expected_size = 2;
-    int per_token_ok = 1;
-    for (int i = 0; i < token_count; i++) {
-      code = mecari_analysis_align_token(
-          engine, analysis, (size_t)i, NULL, MECARI_PRON_COMPARE_STRICT,
-          MECARI_ALIGN_FINE_GRAINED, &per_token[i], &err);
-      if (code != 0 || per_token[i] == NULL) {
-        per_token_ok = 0;
-        mecari_string_free(err);
-        err = NULL;
-        break;
-      }
-      expected_size += strlen(per_token[i]) + (i > 0 ? 1u : 0u);
-    }
-    check(per_token_ok, "align_token(NULL) succeeds for every token");
-    if (per_token_ok && all_json != NULL) {
-      char* expected = malloc(expected_size + 1);
-      check(expected != NULL, "allocate expected align_all JSON");
-      if (expected != NULL) {
-        strcpy(expected, "[");
-        for (int i = 0; i < token_count; i++) {
-          if (i > 0) strcat(expected, ",");
-          strcat(expected, per_token[i]);
-        }
-        strcat(expected, "]");
-        check(strcmp(all_json, expected) == 0,
-              "align_all has one entry per token, byte-matching align_token(NULL)");
-      }
-      free(expected);
-    }
-    for (int i = 0; i < token_count; i++) mecari_string_free(per_token[i]);
     mecari_string_free(all_json);
   }
 
@@ -370,40 +336,6 @@ int main(int argc, char** argv) {
   mecari_string_free(prons_json);
   mecari_analysis_free(prons_analysis);
 
-  /* 6. align_token on the 東京 token (STRICT + FINE_GRAINED). */
-  if (json != NULL) {
-    int tokyo_index = -1;
-    for (int i = 0; i < 32; i++) {
-      char* surf = json_dup_string(json, "surface", i);
-      if (surf == NULL) break;
-      if (strcmp(surf, "東京") == 0) {
-        tokyo_index = i;
-        free(surf);
-        break;
-      }
-      free(surf);
-    }
-    check(tokyo_index >= 0, "東京 is a single token");
-    if (tokyo_index >= 0) {
-      char* align_json = NULL;
-      code = mecari_analysis_align_token(
-          engine, analysis, (size_t)tokyo_index, "とうきょう",
-          MECARI_PRON_COMPARE_STRICT, MECARI_ALIGN_FINE_GRAINED, &align_json,
-          &err);
-      if (code != 0) {
-        printf("align_token failed: %s\n", err != NULL ? err : "(null)");
-      }
-      check(code == 0 && align_json != NULL, "align_token(東京) succeeds");
-      check(align_json != NULL && strlen(align_json) > 2,
-            "align_token(東京) returns a non-empty JSON array");
-      if (align_json != NULL) {
-        printf("align JSON: %s\n", align_json);
-      }
-      mecari_string_free(align_json);
-      mecari_string_free(err);
-      err = NULL;
-    }
-  }
   mecari_string_free(json);
   json = NULL;
   mecari_analysis_free(analysis);

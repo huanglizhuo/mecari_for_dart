@@ -7,7 +7,7 @@ import 'package:test/test.dart';
 
 void main() {
   test('mecari_api_version matches MECARI_C_API_VERSION', () {
-    expect(bindings.mecari_api_version(), 1);
+    expect(bindings.mecari_api_version(), 2);
   });
 
   test('upstream revision is the pinned google/mecari sha', () {

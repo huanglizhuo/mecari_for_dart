@@ -141,39 +141,13 @@ external ffi.Pointer<ffi.Char> mecari_analysis_to_json(
   ffi.Pointer<MecariAnalysis> analysis,
 );
 
-/// Aligns pronunciation of token `token_index` (mapped back to the original
-/// text via normalization edits). A NULL pronunciation joins all of the token's
-/// pron parts. MECARI_ALIGN_IS_SEMIOTIC is taken from the token and ignored in
-/// `flags`. Returns JSON array of AlignedSpan.
-@ffi.Native<
-  ffi.Int32 Function(
-    ffi.Pointer<MecariEngine>,
-    ffi.Pointer<MecariAnalysis>,
-    ffi.Size,
-    ffi.Pointer<ffi.Char>,
-    ffi.Int32,
-    ffi.Uint32,
-    ffi.Pointer<ffi.Pointer<ffi.Char>>,
-    ffi.Pointer<ffi.Pointer<ffi.Char>>,
-  )
->()
-external int mecari_analysis_align_token(
-  ffi.Pointer<MecariEngine> engine,
-  ffi.Pointer<MecariAnalysis> analysis,
-  int token_index,
-  ffi.Pointer<ffi.Char> pronunciation,
-  int mode,
-  int flags,
-  ffi.Pointer<ffi.Pointer<ffi.Char>> json_out,
-  ffi.Pointer<ffi.Pointer<ffi.Char>> error_out,
-);
-
 /// Aligns every token of `analysis` with its own pronunciation (all pron parts
-/// joined), like mecari_analysis_align_token(token_index=i, pronunciation=NULL)
-/// for each i. Returns a JSON array with one entry per token: an AlignedSpan
-/// array, or null when the token has no pron parts, any part is a special
-/// pronunciation (mecari_is_special_pronunciation), or aligning it fails.
-/// Requires the pron aligner (otherwise an error, like align_token).
+/// joined), mapping the aligned spans back to the original text via the
+/// normalization edits. MECARI_ALIGN_IS_SEMIOTIC is taken from the token and
+/// ignored in `flags`. Returns a JSON array with one entry per token: an
+/// AlignedSpan array, or null when the token has no pron parts, any part is a
+/// special pronunciation (mecari_is_special_pronunciation), or aligning it
+/// fails. Requires the pron aligner (otherwise an error).
 @ffi.Native<
   ffi.Int32 Function(
     ffi.Pointer<MecariEngine>,
@@ -237,7 +211,7 @@ final class MecariEngine extends ffi.Opaque {}
 
 final class MecariAnalysis extends ffi.Opaque {}
 
-const int MECARI_C_API_VERSION = 1;
+const int MECARI_C_API_VERSION = 2;
 
 const int MECARI_PRON_COMPARE_STRICT = 0;
 
