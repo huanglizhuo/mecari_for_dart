@@ -1,6 +1,6 @@
 # 任务索引与执行流程
 
-分工：**opencode + GLM 5.3** 实现 T01–T26，**Kimi Code CLI**（`kimi -p`，默认模型 kimi-for-coding）实现 T27–T29；T30–T31 按用户指定由 **opencode + GLM 5.3** 实现、Kimi 规划和验收。 reviewer 负责验收、提交。
+分工：**opencode + GLM 5.3** 实现 T01–T26，**Kimi Code CLI**（`kimi -p`，默认模型 kimi-for-coding）实现 T27–T29；T30–T31 按用户指定由 **opencode + GLM 5.3** 实现、Kimi 规划和验收。 reviewer 负责验收、提交。T38 起实现者为 **Sonnet 5.5 subagent**（Claude 用 Agent 工具派发，返工用 SendMessage），Claude（Opus）只负责划分任务和最终验收。
 
 ## 任务列表
 
@@ -42,6 +42,11 @@
 | T35 | P9 | 原生体积：裁不可达代码 + protobuf 瘦身（预算制） | T32 | 输出逐字节一致，dylib ≥ −100 KB |
 | T36 | P9 | 原生 CPU/构建：arm64 nthbit、ThinLTO、wasm EH/FS | T35 | 每项 A/B 数据 + 采纳结论 |
 | T37 | P9 | CI 体积预算 + 文档收尾 | T32–T36 | check_sizes.sh + 实施状态表 |
+| T38 | P10 | 上游升级到 `models-20261217`（00416d6d），全平台重建 | dev.6 | submodule、补丁 rebase、10 目标 + web |
+| T39 | P10 | API 精简（全部 Future + 内部排队、analyze(furigana)）+ 代码清理 | T38 | 新公共 API、删 align_token C ABI、删除清单 |
+| T40 | P10 | CI 精简：example 只建 Pages；Dart 3.10 最低 SDK 测试 | T39 | ci.yml 去 3 个 example job |
+| T41 | P10 | README 精简 + 中/日文 README + CHANGELOG/版本 0.1.0 | T38–T40 | `README.{zh,ja}.md`、`## 0.1.0` |
+| R01 | P10 | **Claude 执行**：CI full、演练、tag `v0.1.0`、发布后全模拟器验证 | T41 | pub.dev `0.1.0` |
 | T21 | P8 | 发布后验证：从 pub.dev 安装到新 app，全平台跑通，修 README | T20 | 验证报告 |
 
 发布决定（用户 2026-12-16）：推送 GitHub；版本 `0.1.0-dev.1`；个人 Google 账号发布；不做真机测试，模拟器/本机能测的全测；Linux/Windows 能在 GitHub Actions 构建就纳入。
