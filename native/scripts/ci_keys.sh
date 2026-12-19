@@ -13,7 +13,10 @@
 #               deliberately excluded — CI-only edits must not rebuild
 #               ~950 C++ files × 10 targets.
 #   export_key  covers the Bazel export + wasm build: the gitlink commit,
-#               native/patches/**, the scripts that drive the export
+#               native/patches/**, the overlay stage.sh copies into the
+#               Bazel workspace (native/bazel, native/include, native/src,
+#               native/test — the C API sources are exported and compiled
+#               into the wasm), the scripts that drive the export
 #               (stage/export/export_sources/apply_export_patches/
 #               bazel/bazel_sh/build_web), and native/toolchains.env (the
 #               upstream CI image digest changes the codegen environment).
@@ -45,6 +48,10 @@ hash_files() { # <git pathspecs...> -> blob sha over the sorted (path, sha) list
 native_key="$(hash_files native tool/package_release.sh)"
 export_key="$(hash_files \
   native/patches \
+  native/bazel \
+  native/include \
+  native/src \
+  native/test \
   native/scripts/stage.sh \
   native/scripts/export.sh \
   native/scripts/export_sources.py \
