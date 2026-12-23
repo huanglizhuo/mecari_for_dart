@@ -3,6 +3,7 @@ library;
 
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:mecari_for_dart/mecari_for_dart.dart';
 import 'package:test/test.dart';
@@ -94,6 +95,41 @@ void main() {
     },
     skip: modelsSkip,
   );
+
+  test('a loaded .bin survives reloads and losing its file', () async {
+    final dir = Directory.systemTemp.createTempSync('mecari_model_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File(modelPath).copySync('${dir.path}/model.bin');
+    final bytes = file.readAsBytesSync();
+    final fresh = await Mecari.create();
+    addTearDown(fresh.dispose);
+    final expected = await _results(mecari, sentences);
+
+    await fresh.loadModelFile(MecariModel.readings, file.path);
+    await fresh.loadModelFile(MecariModel.readings, file.path);
+    file.deleteSync();
+    expect(await _results(fresh, sentences), expected);
+
+    // A failed load must not disturb the model that is already loaded.
+    final bad = File('${dir.path}/bad.bin');
+    for (final content in [
+      Uint8List(0),
+      Uint8List.fromList([1, 2, 3]),
+      Uint8List.sublistView(bytes, 0, bytes.length ~/ 2),
+    ]) {
+      bad.writeAsBytesSync(content);
+      await expectLater(
+        fresh.loadModelFile(MecariModel.readings, bad.path),
+        throwsA(isA<MecariException>()),
+      );
+    }
+    expect(await _results(fresh, sentences), expected);
+
+    // Heap-backed bytes give the same results as the mapped file.
+    expect(await fresh.unloadModel(MecariModel.readings), isTrue);
+    await fresh.loadModel(MecariModel.readings, bytes);
+    expect(await _results(fresh, sentences), expected);
+  }, skip: modelsSkip);
 
   test(
     '1,000 analysis lifecycles grow RSS by at most 20 MiB',

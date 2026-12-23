@@ -307,7 +307,7 @@ example 资产合计 ≈113 MB：
 
 - 现状：
   - asset 路径会有 3 份模型数据同时存在：Flutter `ByteData`、Dart malloc 副本、上游 `AlignedByteBuffer` 的 `operator new` 副本（因为对齐要求，上游总会 memcpy）。
-  - 文件路径有 2 份：`std::string` 加 `AlignedByteBuffer`。
+  - 文件路径有 2 份：`std::string` 加 `AlignedByteBuffer`。（已解决：T32 降到 1 份；0.1.1 起 POSIX 平台对 `.bin` 使用只读 mmap，堆上 0 份。）
   - readings_pitch 加载峰值 ≈3×29.5 MB。
 - 建议：
   1. **不改原生**：example/文档推荐首次把 asset 落盘，之后一律 `loadModelFileAsync`，峰值降到 2 份，且没有 Dart 堆压力。

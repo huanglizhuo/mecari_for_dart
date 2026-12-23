@@ -1,3 +1,16 @@
+## 0.1.1
+
+- `loadModelFile` maps uncompressed `.bin` models read-only on Android, iOS,
+  Linux, and macOS instead of copying them to the heap. The model
+  (14–28 MiB) no longer counts as dirty memory, and the system can drop and
+  re-read its pages under memory pressure. Windows, web, `.bin.xz` files, and
+  `loadModel(bytes)` behave as before. No API changes.
+- While a `.bin` model is loaded, do not modify or truncate its file in
+  place: that can crash the process. To update it, write a new file and
+  rename it over the old one. On iOS, do not store it with
+  `NSFileProtectionComplete`, which makes it unreadable while the device is
+  locked.
+
 ## 0.1.0
 
 First stable release. The public API is now a single Future-based surface:

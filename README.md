@@ -67,8 +67,11 @@ release](https://github.com/google/mecari/releases/tag/models-20261217) (Apache-
 | `mecari_pron_aligner` | `mecari_pron_aligner.bin` | — | 544 KiB | Furigana alignment (not a `MecariModel`; load with `loadPronAligner`) |
 
 `.bin.xz` files load as-is, but a decompressed `.bin` (`xz -dk <file>.bin.xz`) loads about 10× faster with a
-lower peak memory footprint. Load only the models you use (≈ 19–29 MiB of native memory each) and
-`unloadModel` the ones you leave. For apps, bundle only the initial model and download the others on demand,
+lower peak memory footprint. On Android, iOS, Linux, and macOS, `loadModelFile` maps a `.bin` read-only, so
+the model itself takes no heap memory; the other ways of loading take ≈ 19–29 MiB of native memory per model.
+While a mapped model is loaded, never modify or truncate its file in place (this can crash the process):
+write a new file and rename it over the old one, and on iOS do not store it with `NSFileProtectionComplete`.
+Load only the models you use and `unloadModel` the ones you leave. For apps, bundle only the initial model and download the others on demand,
 verified against the release's `SHA256SUMS.txt`; the example app does this. `tool/download_models.sh <dir>`
 (in the package) fetches and verifies the whole set.
 

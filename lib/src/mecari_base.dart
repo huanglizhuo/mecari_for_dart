@@ -113,6 +113,11 @@ class Mecari {
 
   /// Loads [model] from the file at [path] (`.bin` or `.bin.xz`).
   ///
+  /// Except on Windows, a `.bin` file is memory-mapped rather than copied.
+  /// Until the model is unloaded, do not modify or truncate the file in
+  /// place, which can crash the process; to update it, write a new file and
+  /// rename it over the old one.
+  ///
   /// Native platforms only; the web implementation throws
   /// [UnsupportedError].
   Future<void> loadModelFile(MecariModel model, String path) async {

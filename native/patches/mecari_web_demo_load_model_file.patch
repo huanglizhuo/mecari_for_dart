@@ -2,8 +2,10 @@ mecari_for_dart (T32): load model files without a full-file intermediate copy.
 
 Adds aligned-buffer allocation with writable storage, factors uncompressed model
 loading around ownership of that buffer, and adds LoadModelFile. Uncompressed
-files are read directly into aligned storage; XZ files are fed to the existing
-streaming decompressor in 64 KiB chunks. File errors include the path.
+files are mapped read-only where mmap is available, so the model stays clean
+file-backed memory instead of heap; elsewhere, or if mapping fails, they are
+read directly into aligned storage. XZ files are fed to the existing streaming
+decompressor in 64 KiB chunks. File errors include the path.
 
 Applied after mecari_web_demo_optional_visualizations.patch by stage.sh.
 
@@ -29,7 +31,7 @@ Applied after mecari_web_demo_optional_visualizations.patch by stage.sh.
    // Loads uncompressed `mecari_pron_aligner.bin` FlatBuffer bytes into 8-byte
    // aligned storage and validates the FlatBuffer + Elias-Fano structures.
    absl::Status LoadPronAlignerBytes(absl::string_view bytes);
-@@ -225,6 +231,8 @@
+@@ -232,6 +238,8 @@
  
    absl::Status LoadUncompressedModelBytes(absl::string_view model_id,
                                            absl::string_view bytes);
@@ -48,7 +50,19 @@ Applied after mecari_web_demo_optional_visualizations.patch by stage.sh.
  #include <cstring>
  #include <memory>
  #include <new>
-@@ -76,6 +77,8 @@
+@@ -68,6 +69,11 @@
+ #include "unicode/uscript.h"
+ #include "unicode/utypes.h"
+ 
++#if (defined(__APPLE__) || defined(__unix__)) && !defined(__EMSCRIPTEN__)
++#include <sys/mman.h>
++#define MECARI_MMAP_MODEL_FILES 1
++#endif
++
+ namespace mecari::web_demo {
+ namespace {
+ 
+@@ -76,6 +82,8 @@
      "7zXZ\x00",
      6);
  
@@ -57,7 +71,7 @@ Applied after mecari_web_demo_optional_visualizations.patch by stage.sh.
  // Owns an 8-byte aligned byte buffer so FlatBuffers fields marked with
  // `(force_align: 8)` (such as `PronAlignerDataFbs.fingerprints`) remain
  // properly aligned on both 64-bit native and 32-bit WebAssembly targets.
-@@ -83,10 +86,14 @@
+@@ -83,24 +91,46 @@
   public:
    AlignedByteBuffer() = default;
  
@@ -73,7 +87,49 @@ Applied after mecari_web_demo_optional_visualizations.patch by stage.sh.
      if (size_ > 0) {
        std::memcpy(data_, bytes.data(), size_);
      }
-@@ -115,6 +122,7 @@
+   }
+ 
++  // Maps the first `size` bytes of `file` read-only, so the pages stay clean
++  // and file-backed instead of occupying the heap. The mapping outlives
++  // `file`. data() is null if the platform or the file does not support it.
++  static AlignedByteBuffer MapFile(std::FILE* file, size_t size) {
++    AlignedByteBuffer buf;
++#ifdef MECARI_MMAP_MODEL_FILES
++    void* data =
++        mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fileno(file), 0);
++    if (data != MAP_FAILED) {
++      buf.data_ = static_cast<uint8_t*>(data);
++      buf.size_ = size;
++      buf.mapped_ = true;
++    }
++#endif
++    return buf;
++  }
++
+   ~AlignedByteBuffer() { Reset(); }
+ 
+   AlignedByteBuffer(const AlignedByteBuffer&) = delete;
+   AlignedByteBuffer& operator=(const AlignedByteBuffer&) = delete;
+ 
+   AlignedByteBuffer(AlignedByteBuffer&& other) noexcept
+-      : data_(other.data_), size_(other.size_) {
++      : data_(other.data_), size_(other.size_), mapped_(other.mapped_) {
+     other.data_ = nullptr;
+     other.size_ = 0;
++    other.mapped_ = false;
+   }
+ 
+   AlignedByteBuffer& operator=(AlignedByteBuffer&& other) noexcept {
+@@ -108,27 +138,41 @@
+       Reset();
+       data_ = other.data_;
+       size_ = other.size_;
++      mapped_ = other.mapped_;
+       other.data_ = nullptr;
+       other.size_ = 0;
++      other.mapped_ = false;
+     }
+     return *this;
    }
  
    const uint8_t* data() const { return data_; }
@@ -81,16 +137,33 @@ Applied after mecari_web_demo_optional_visualizations.patch by stage.sh.
    size_t size() const { return size_; }
  
   private:
-@@ -130,6 +138,8 @@
-   size_t size_ = 0;
- };
+   void Reset() {
+     if (data_ != nullptr) {
+-      ::operator delete(data_, std::align_val_t{8});
++      if (!mapped_) {
++        ::operator delete(data_, std::align_val_t{8});
++      }
++#ifdef MECARI_MMAP_MODEL_FILES
++      else {
++        munmap(data_, size_);
++      }
++#endif
+       data_ = nullptr;
+       size_ = 0;
++      mapped_ = false;
+     }
+   }
  
-+namespace {
+   uint8_t* data_ = nullptr;
+   size_t size_ = 0;
++  bool mapped_ = false;
+ };
 +
++namespace {
+ 
  struct ByteSpan {
    size_t begin = 0;
-   size_t end = 0;
-@@ -542,15 +552,93 @@
+@@ -542,15 +586,99 @@
      return LoadModelFromDecompressor(model_id, decompressor);
    }
    return LoadUncompressedModelBytes(model_id, bytes);
@@ -156,6 +229,12 @@ Applied after mecari_web_demo_optional_visualizations.patch by stage.sh.
 +  if (file_size < 0 || std::fseek(file, 0, SEEK_SET) != 0) {
 +    std::fclose(file);
 +    return absl::InternalError(absl::StrCat("Failed to read file: ", path));
++  }
++  if (AlignedByteBuffer mapped = AlignedByteBuffer::MapFile(
++          file, static_cast<size_t>(file_size));
++      mapped.data() != nullptr) {
++    std::fclose(file);
++    return with_path(LoadUncompressedModelBuffer(model_id, std::move(mapped)));
 +  }
 +  AlignedByteBuffer aligned_buf(static_cast<size_t>(file_size));
 +  const size_t bytes_read = std::fread(aligned_buf.mutable_data(), 1,

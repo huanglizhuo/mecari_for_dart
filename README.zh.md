@@ -59,7 +59,7 @@ Mecari 至少需要一个模型，即上游
 | `mecari_tenji` | `mecari_tenji.bin.xz` | 12.0 MiB | 14.0 MiB | 盲文（点字）读音 |
 | `mecari_pron_aligner` | `mecari_pron_aligner.bin` | — | 544 KiB | 振假名对齐（不是 `MecariModel`；用 `loadPronAligner` 加载） |
 
-`.bin.xz` 可直接加载，但解压后的 `.bin`（`xz -dk <file>.bin.xz`）加载速度约快 10 倍，峰值内存也更低。只加载需要的模型（每个约占 19–29 MiB 原生内存），切换后用 `unloadModel` 卸载不再使用的模型。应用中建议只打包首屏所需的模型，其余按需下载，并用 release 中的 `SHA256SUMS.txt` 校验；示例应用即采用此做法。包内的 `tool/download_models.sh <dir>` 可下载并校验全部文件。
+`.bin.xz` 可直接加载，但解压后的 `.bin`（`xz -dk <file>.bin.xz`）加载速度约快 10 倍，峰值内存也更低。在 Android、iOS、Linux、macOS 上，`loadModelFile` 以只读方式映射 `.bin`，模型本身不占用堆内存；其他加载方式每个模型约占 19–29 MiB 原生内存。映射的模型在加载期间，不要原地修改或截断其文件（可能导致进程崩溃）：请写入新文件后再重命名覆盖；在 iOS 上不要用 `NSFileProtectionComplete` 保护该文件。只加载需要的模型，切换后用 `unloadModel` 卸载不再使用的模型。应用中建议只打包首屏所需的模型，其余按需下载，并用 release 中的 `SHA256SUMS.txt` 校验；示例应用即采用此做法。包内的 `tool/download_models.sh <dir>` 可下载并校验全部文件。
 
 ## Usage
 
